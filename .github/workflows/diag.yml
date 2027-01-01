@@ -1,0 +1,21 @@
+name: diag
+on: { push: { branches: [diag-tunnel] } }
+permissions: { contents: read }
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $r = gh api repos/cloudflare/cloudflared/releases/latest | ConvertFrom-Json
+          Write-Host "TAG $($r.tag_name)"
+          $r.assets | Where-Object name -match 'windows-amd64' | ForEach-Object { Write-Host "ASSET $($_.name) $($_.size) $($_.digest)" }
+          Invoke-WebRequest "https://github.com/cloudflare/cloudflared/releases/download/$($r.tag_name)/cloudflared-windows-amd64.exe" -OutFile c.exe
+          Write-Host "SHA $((Get-FileHash c.exe -Algorithm SHA256).Hash.ToLower())"
+          $s = Get-AuthenticodeSignature c.exe
+          Write-Host "SIG $($s.Status) | $($s.StatusMessage) | $($s.SignerCertificate.Subject)"
+          $r.body.Split("`n") | Where-Object { $_ -match 'windows-amd64.exe' } | ForEach-Object { Write-Host "NOTES $_" }
+          $p = Start-Process .\c.exe -ArgumentList 'tunnel','--no-autoupdate','--url','http://127.0.0.1:9' -RedirectStandardError e.txt -PassThru -NoNewWindow
+          Start-Sleep 20; Stop-Process $p -Force; Get-Content e.txt | ForEach-Object { Write-Host "LOG $_" }
