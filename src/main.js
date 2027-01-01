@@ -5,6 +5,7 @@ const { createApi } = require('./server');
 const { LEVELS, safeUrl } = require('./access');
 const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
+const { Updater } = require('./updater');
 const { Extensions, storeId } = require('./extensions');
 
 const PORT = Number(process.env.WORKBRO_PORT || 47821);
@@ -16,7 +17,7 @@ app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
 
 const SEARCH = { google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=', duckduckgo: 'https://duckduckgo.com/?q=', brave: 'https://search.brave.com/search?q=', ecosia: 'https://www.ecosia.org/search?q=' };
 
-let passwords, downloads, extensions, find = null, note = null;
+let passwords, downloads, extensions, updater, find = null, note = null;
 const loginForms = new Set();
 let win, store, panel = false, serverError = null;
 const views = new Map();      // tabId -> WebContentsView
@@ -41,7 +42,7 @@ function snapshot() {
     workspaces: S().workspaces.map((w) => ({ ...w, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
     activeWorkspace: S().activeWorkspace, compact: S().compact && !approvals.size, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: store.activity.slice(0, 200),
-    ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(),
+    ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(), update: updater.state,
     approvals: [...approvals.values()].map(({ id, agent, what }) => ({ id, agent, what })), serverError, port: PORT
   };
 }
@@ -240,6 +241,7 @@ const commands = {
   forward: () => { const { t } = current(), h = t && views.get(t.id)?.webContents.navigationHistory; if (h?.canGoForward()) h.goForward(); },
   reload: () => { const { t } = current(); if (!t?.url) return; if (errors.has(t.id)) browser.navigate(t.id, t.url); else views.get(t.id)?.webContents.reload(); },
   compact: toggleCompact,
+  update: (action) => ({ check: () => updater.check(), download: () => updater.download(), install: () => updater.install() })[action]?.(),
   menu: () => { Menu.buildFromTemplate(template()).popup({ window: win }); },
   bookmark: () => { const { w, t } = current(); if (!t || !safeUrl(t.url)) return; const i = w.bookmarks.findIndex((b) => b.url === t.url); if (i < 0) w.bookmarks.push({ url: t.url, title: t.title || t.url }); else w.bookmarks.splice(i, 1); changed(); },
   removeBookmark: (url) => { const { w } = current(); w.bookmarks = w.bookmarks.filter((b) => b.url !== url); changed(); },
@@ -321,7 +323,7 @@ function template() {
     P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
     P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('open-find'); }),
     { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
-    P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), sep, { role: 'quit', label: 'Close WorkBro' }
+    P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
 function shortcuts() {
@@ -339,6 +341,7 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = S().settings.theme;
   const agentActive = (wc) => [...views].some(([tid, v]) => v.webContents === wc && Date.now() - (agentSeen.get(tid) || 0) < 8000);
   passwords = new Passwords(store); downloads = new Downloads(store, { changed: () => changed(false), notice, agentActive });
+  updater = new Updater({ changed: () => changed(false), beforeInstall: () => store.flush() });
   extensions = new Extensions(store, { sessionFor, changed, hooks: (wid) => ({
     createTab: async (d) => { const t = browser.openTab(wid, loadable(d.url) ? d.url : '', { focus: d.active !== false }); return [ensureView(t.id).webContents, win]; },
     selectTab: (wc) => { for (const [tid, v] of views) if (v.webContents === wc) commands.selectTab(tid); },

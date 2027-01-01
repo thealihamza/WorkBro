@@ -7,6 +7,9 @@ Download `WorkBro-Setup-x.y.z.exe` from [Releases](../../releases/latest) and op
 
 The installer isn't code-signed yet, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**, only if you downloaded it from this repo.
 
+## Updates
+WorkBro looks for a new release when it starts and every six hours, and shows **Update now** in the sidebar. You can also use **⋯ > Check for updates**. Nothing is downloaded or installed until you press the button. This needs the releases to be public: while this repo is private, the app can't download them. Restart Claude after an update if it was connected.
+
 ## Connect Claude
 1. Open **Agents**, type a name and press **Add agent**. Copy the settings it shows.
 2. Claude desktop app: Settings > Developer > Edit Config, paste them, and restart Claude. If the file already has an `mcpServers` section, add only the `workbro` part.
@@ -41,7 +44,7 @@ Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, 
 Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, F12 page tools
 
 ## Not included yet
-Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync, auto-update, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
+Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
 
 ## Development
 `npm ci`, then `npm start` or `npm test`.

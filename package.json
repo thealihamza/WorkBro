@@ -1,7 +1,7 @@
 {
   "name": "workbro",
   "productName": "WorkBro",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "One window, many isolated workspaces, with permissioned access for AI agents",
   "author": "thealihamza",
   "main": "src/main.js",
@@ -34,6 +34,11 @@
       "perMachine": false,
       "artifactName": "WorkBro-Setup-${version}.${ext}",
       "createDesktopShortcut": "always"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "thealihamza",
+      "repo": "WorkBro"
     }
   },
   "devDependencies": {
@@ -44,6 +49,12 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "electron-chrome-extensions": "4.10.0",
+    "electron-updater": "^6.8.11",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }

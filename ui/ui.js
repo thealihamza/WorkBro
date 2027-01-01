@@ -32,7 +32,8 @@ function draw(s) {
   $('#findcount').textContent = S.find ? `${S.find.at} of ${S.find.count}` : '';
   if (finding && finding !== t?.id) { finding = null; $('#find').hidden = true; }
   same('#exts', S.extensions.filter((x) => x.on.includes(w.id)).map((x) => [x.id, x.name, x.icon]), (list) => list.map(([id, name, icon]) => h('button', { title: name, 'aria-label': name, onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); call('pressExtension', id, { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }); } }, icon ? h('img', { src: icon, alt: '' }) : name[0])));
-  same('#cards', [S.storeItem, S.logins, S.loginOffer, w.name], ([item, logins, offer]) => [
+  same('#cards', [S.storeItem, S.logins, S.loginOffer, w.name, ['available', 'downloading', 'ready'].includes(S.update.step) && S.update], ([item, logins, offer, , up]) => [
+    up ? h('div', { className: 'card' }, h('p', {}, updateText(up)), updateButton(up)) : '',
     item ? h('div', { className: 'card' }, item.on ? 'This extension is on in this workspace.' : h('button', { className: 'btn main', onclick: () => call('installExtension', item.id) }, `Add extension to ${w.name}`)) : '',
     logins.length ? h('div', { className: 'card' }, h('p', {}, 'Fill in a saved login'), ...logins.map((l) => h('button', { className: 'btn', onclick: () => call('fillLogin', l.id) }, l.username || 'Saved password'))) : '',
     offer ? (() => { const user = h('input', { value: offer.username, placeholder: 'Username or email', 'aria-label': 'Username' }); return h('div', { className: 'card' }, h('p', {}, `${offer.update ? 'Update' : 'Save'} the password for ${offer.origin.replace(/^https?:\/\//, '')} in ${w.name}?`), user, h('button', { className: 'btn main', onclick: () => call('answerLogin', true, user.value) }, offer.update ? 'Update' : 'Save'), ' ', h('button', { className: 'btn', onclick: () => call('answerLogin', false) }, 'Not now')); })() : '']);
@@ -43,7 +44,7 @@ function draw(s) {
       h('button', { className: 'btn main', onclick: () => call('approve', a.id, true) }, 'Allow once'), ' ', h('button', { className: 'btn', onclick: () => call('approve', a.id, false) }, 'Deny')))); }
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
   // Redraw the main area only when what it shows has changed, so typing there isn't interrupted.
-  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && S.settings, S.serverError]);
+  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
   if (key !== drawn) { drawn = key; main(); }
 }
 function main() {
@@ -54,6 +55,8 @@ function main() {
   else m.replaceChildren();
   m.scrollTop = y;
 }
+const updateText = (u) => ({ idle: 'WorkBro looks for updates by itself.', off: 'Updates work in the installed Windows app.', checking: 'Checking…', latest: 'You have the latest version.', available: `WorkBro ${u.version} is available.`, downloading: `Downloading WorkBro ${u.version}: ${u.percent}%`, ready: `WorkBro ${u.version} is ready. Your tabs will come back after the restart.`, error: u.message })[u.step];
+const updateButton = (u) => u.step === 'available' ? h('button', { className: 'btn main', onclick: () => call('update', 'download') }, 'Update now') : u.step === 'ready' ? h('button', { className: 'btn main', onclick: () => call('update', 'install') }, 'Restart and update') : ['off', 'checking', 'downloading'].includes(u.step) ? '' : h('button', { className: 'btn', onclick: () => call('update', 'check') }, 'Check for updates');
 const size = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.ceil(b / 1e3) + ' KB';
 const check = (name, on, fn) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }), name);
 const link = (text, url) => h('button', { style: 'padding:0;text-align:left', onclick: () => { close(); call('openUrl', url); } }, text);
@@ -108,6 +111,7 @@ const panels = {
     const s = S.settings, what = { history: true, cache: true, cookies: false }, row = (name, hint, ...control) => h('div', { className: 'set' }, h('div', {}, name, hint ? h('small', {}, hint) : null), ...control);
     const choose = (key, opts) => { const e = h('select', { 'aria-label': key, onchange: (e) => call('set', key, e.target.value) }, ...Object.entries(opts).map(([v, n]) => h('option', { value: v }, n))); e.value = s[key]; return e; };
     return h('div', { className: 'panel' }, h('h1', {}, 'Settings'), h('p', {}, `WorkBro ${S.version}`),
+      row('Updates', updateText(S.update), updateButton(S.update)),
       row('Search engine', 'Used when you type words in the address bar', choose('search', { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' })),
       row('Appearance', '', choose('theme', { system: 'Same as Windows', light: 'Light', dark: 'Dark' })),
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
