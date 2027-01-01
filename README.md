@@ -37,9 +37,9 @@ Right-click a workspace button to change its name, icon or colour. The icon can 
 ## Browser features
 Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, print, screenshot, find on page and settings. Bookmarks, history, passwords and logins belong to one workspace; an extension can be switched on for the workspaces you choose.
 
-**Moving from Edge or Chrome:** export bookmarks as HTML and passwords as CSV, then use **Import from file** on those pages. Delete the CSV afterwards, because anyone can read it.
+**Moving from Edge, Chrome or Brave:** choose **⋯ > More tools > Import from another browser**. Bookmarks and history come straight from each browser profile into the workspace you choose. Passwords need a CSV file exported from that browser. Delete the CSV afterwards, because anyone can read it.
 
-**Extensions:** open one in the Chrome Web Store and use the Add button in the sidebar. WorkBro checks its signature before installing. Electron supports only part of Chrome's extension system, so some won't work, including any that need a side panel or browser control, such as Claude in Chrome. Extensions don't update themselves: remove and add one again to update it.
+**Extensions:** open one in the Chrome Web Store and press **Add to WorkBro** at the bottom right of the page. WorkBro checks its signature before installing. Electron supports only part of Chrome's extension system, so some won't work, including any that need a side panel or browser control, such as Claude in Chrome. Extensions don't update themselves: remove and add one again to update it.
 
 **Passwords** are encrypted with Windows' own protection for your Windows account.
 

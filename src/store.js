@@ -46,8 +46,12 @@ class Store {
     const h = this.history(ws);
     if (h[0]?.url === url) h[0] = { url, title, time: Date.now() };
     else h.unshift({ url, title, time: Date.now() });
-    h.length = Math.min(h.length, 5000);
-    this.queue(`history/${ws}.json`, () => h);
+    h.length = Math.min(h.length, 12000);
+    this.queue(`history/${ws}.json`, () => this.hist[ws] || h);
+  }
+  mergeHistory(ws, more) {
+    const seen = new Set(), all = [...this.history(ws), ...more].sort((a, b) => b.time - a.time).filter((h) => { const k = h.url + h.time; return !seen.has(k) && seen.add(k); }).slice(0, 12000), added = all.length - this.hist[ws].length;
+    this.hist[ws] = all; this.queue(`history/${ws}.json`, () => this.hist[ws]); return Math.max(0, added);
   }
   clearHistory(ws) { this.hist[ws] = []; this.queue(`history/${ws}.json`, () => []); }
   dropHistory(ws) {

@@ -53,7 +53,7 @@ function draw(s) {
 function main() {
   const m = $('#main'), y = m.scrollTop;
   if (panel) m.replaceChildren(panels[panel]());
-  else if (!tab()?.url) m.replaceChildren(h('div', { className: 'start' }, h('h1', {}, ws().name), h('input', { placeholder: 'Search or enter address', 'aria-label': 'Search', onkeydown: (e) => e.key === 'Enter' && call('go', e.target.value) }), h('p', {}, 'Logins, history and cache stay inside this workspace.')));
+  else if (!tab()?.url) m.replaceChildren(h('div', { className: 'start' }, h('h1', {}, ws().name), h('input', { placeholder: 'Search or enter address', 'aria-label': 'Search', onkeydown: (e) => e.key === 'Enter' && call('go', e.target.value) }), h('p', {}, 'Logins, history and cache stay inside this workspace.'), ws().bookmarks ? null : h('button', { className: 'btn', onclick: () => open('import') }, 'Import from Edge or Chrome')));
   else if (tab().error) m.replaceChildren(h('div', { className: 'start' }, h('h1', {}, "This page didn't open"), h('p', {}, tab().url), h('p', {}, tab().error), h('button', { className: 'btn main', onclick: () => call('reload') }, 'Try again')));
   else m.replaceChildren();
   m.scrollTop = y;
@@ -99,16 +99,33 @@ const panels = {
       h('div', { className: 'emojis' }, ...EMOJI.map((e) => h('button', { 'aria-label': e, className: w.icon === e ? 'on' : '', onclick: () => set({ icon: e }) }, e))),
       h('h2', { className: 'sec' }, 'Colour'), h('div', { className: 'swatches' }, ...S.colors.map((c, i) => { const b = h('button', { 'aria-label': `Colour ${i + 1}`, className: c === w.color ? 'on' : '', onclick: () => set({ color: c }) }); b.style.background = c; return b; })));
   },
-  bookmarks: () => h('div', { className: 'panel' }, h('h1', {}, `Bookmarks in ${ws().name}`), h('p', {}, 'Press Ctrl+D or the star to bookmark a page. To bring yours over, export them from Edge as an HTML file.'),
-    h('div', { className: 'head' }, h('button', { className: 'btn', onclick: () => call('importBookmarks') }, 'Import from file')),
-    ...ws().bookmarks.map((b) => h('div', { className: 'set' }, h('div', {}, link(b.title, b.url), h('small', {}, b.url)), h('button', { className: 'btn', onclick: () => call('removeBookmark', b.url) }, 'Remove')))),
+  bookmarks() {
+    const list = h('div'), id = ws().id;
+    const fill = async (q) => { const r = await call('bookmarks', q), groups = Object.groupBy(r, (b) => b.folder || ''); if (ws().id !== id) return;
+      list.replaceChildren(...(r.length ? Object.entries(groups).flatMap(([f, items]) => [f ? h('h2', { className: 'sec' }, f) : '', ...items.map((b) => h('div', { className: 'set' }, h('div', {}, link(b.title, b.url), h('small', {}, b.url)), h('button', { className: 'btn', onclick: () => call('removeBookmark', b.url) }, 'Remove')))]) : [h('p', {}, 'Nothing here yet. Press Ctrl+D or the star to bookmark a page.')])); };
+    fill('');
+    return h('div', { className: 'panel' }, h('h1', {}, `Bookmarks in ${ws().name}`), h('p', {}, 'Other workspaces keep their own bookmarks.'),
+      h('div', { className: 'head' }, h('input', { placeholder: 'Search bookmarks', 'aria-label': 'Search bookmarks', oninput: (e) => fill(e.target.value) }), h('button', { className: 'btn', onclick: () => open('import') }, 'Import from Edge or Chrome'), h('button', { className: 'btn', onclick: () => call('importBookmarks') }, 'Import HTML file')), list);
+  },
+  import() {
+    const list = h('div', {}, h('p', {}, 'Looking for browsers…')), what = { bookmarks: true, history: true };
+    call('browserProfiles').then((all) => list.replaceChildren(...(all.length ? all.map((p) => {
+      const to = h('select', { 'aria-label': `Workspace for ${p.name}` }, h('option', { value: 'new' }, 'New workspace'), ...S.workspaces.map((w) => h('option', { value: w.id }, w.name)));
+      return h('div', { className: 'set' }, h('div', {}, `${p.browser}: ${p.name}`, p.account ? h('small', {}, p.account) : null), to, h('button', { className: 'btn main', onclick: async (e) => { const b = e.target; b.disabled = true; b.textContent = 'Importing…'; const ok = await call('importBrowser', p.id, to.value, what); b.textContent = ok ? 'Imported' : 'Import'; b.disabled = !!ok; } }, 'Import'));
+    }) : [h('p', {}, 'No Edge, Chrome or Brave profiles were found on this computer.')])));
+    return h('div', { className: 'panel' }, h('h1', {}, 'Import from another browser'), h('p', {}, 'Choose which workspace each browser profile goes into. Your other browser is not changed.'),
+      h('div', { className: 'checks', style: 'margin-bottom:12px' }, check('Bookmarks', true, (on) => { what.bookmarks = on; }), check('History (latest 5,000 pages)', true, (on) => { what.history = on; })), list,
+      h('h2', { className: 'sec' }, 'Passwords'), h('p', {}, `Edge and Chrome lock saved passwords to themselves, so they need one extra step. In that browser, open Passwords from the menu, find Export passwords in its settings, and save the CSV file. Then import it here into ${ws().name}. Delete the file afterwards, because anyone can read it.`),
+      h('p', {}, h('button', { className: 'btn', onclick: () => call('importPasswords') }, `Import passwords file into ${ws().name}`)),
+      h('h2', { className: 'sec' }, 'What can\'t be moved'), h('p', {}, 'Signed-in sessions, so sign in again once in each workspace. Add extensions again from the Chrome Web Store.'));
+  },
   downloads: () => h('div', { className: 'panel' }, h('h1', {}, 'Downloads'), h('p', {}, `Files are saved in ${S.settings.downloadDir}.`),
     S.downloads.length ? h('div', { className: 'head' }, h('button', { className: 'btn', onclick: () => call('download', 'clear') }, 'Clear list')) : h('p', {}, 'Nothing downloaded yet.'),
     ...S.downloads.map((d) => h('div', { className: 'set' }, h('div', {}, d.name, h('small', {}, `${{ progressing: d.total ? `${size(d.got)} of ${size(d.total)}` : size(d.got), completed: size(d.got), cancelled: 'Cancelled', interrupted: 'Stopped' }[d.state]} · ${when(d.time)}`), d.state === 'progressing' && d.total ? h('progress', { max: d.total, value: d.got }) : null),
       ...(d.state === 'progressing' ? [h('button', { className: 'btn', onclick: () => call('download', 'cancel', d.id) }, 'Cancel')] : d.state === 'completed' ? [h('button', { className: 'btn', onclick: () => call('download', 'open', d.id) }, 'Open'), h('button', { className: 'btn', onclick: () => call('download', 'reveal', d.id) }, 'Show in folder')] : [])))),
   extensions() {
     const url = h('input', { placeholder: 'Chrome Web Store link', 'aria-label': 'Chrome Web Store link' });
-    return h('div', { className: 'panel' }, h('h1', {}, 'Extensions'), h('p', {}, 'Open an extension in the Chrome Web Store and use the Add button in the sidebar, or paste its link here. Many simple extensions work. Ones that need a side panel or browser control, such as Claude in Chrome, do not.'),
+    return h('div', { className: 'panel' }, h('h1', {}, 'Extensions'), h('p', {}, 'Open an extension in the Chrome Web Store and press Add to WorkBro at the bottom right, or paste its link here. Many simple extensions work. Ones that need a side panel or browser control, such as Claude in Chrome, do not.'),
       h('div', { className: 'form' }, url, h('button', { className: 'btn main', onclick: () => call('installExtension', url.value) }, `Add to ${ws().name}`), h('button', { className: 'btn', onclick: () => { close(); call('openUrl', 'https://chromewebstore.google.com/'); } }, 'Open Web Store'), h('button', { className: 'btn', onclick: () => call('loadUnpacked') }, 'Load from folder')),
       ...S.extensions.map((x) => h('div', { className: 'set' }, x.icon ? h('img', { src: x.icon, alt: '' }) : null, h('div', {}, `${x.name} ${x.version}`, h('small', {}, x.description), x.failed ? h('small', { className: 'bad' }, x.failed) : null,
         h('div', { className: 'checks' }, ...S.workspaces.map((w) => check(w.name, x.on.includes(w.id), (on) => call('toggleExtension', x.id, w.id, on))))), h('button', { className: 'btn', onclick: () => { close(); call('extensionOptions', x.id); } }, 'Options'), h('button', { className: 'btn', onclick: () => call('removeExtension', x.id) }, 'Remove'))));
@@ -131,7 +148,7 @@ const panels = {
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
       row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
       h('h2', { className: 'sec' }, `Clear browsing data in ${ws().name}`), h('div', { className: 'checks' }, check('History', true, (on) => { what.history = on; }), check('Cached files', true, (on) => { what.cache = on; }), check('Cookies and site data (signs you out)', false, (on) => { what.cookies = on; })), h('p', { style: 'margin-top:12px' }, h('button', { className: 'btn', onclick: () => call('clearData', what) }, 'Clear data…')),
-      h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
+      h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history', 'import'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
   },
   activity: () => h('div', { className: 'panel' }, h('h1', {}, 'Agent activity'), h('p', {}, 'Everything agents did or tried to do.'),
     ...(S.activity.length ? S.activity.map((x) => h('div', { className: 'item' }, h('time', {}, when(x.time)), h('div', {}, `${x.agent}: ${x.action.replace(/_/g, ' ')}`, x.workspace ? ` in ${x.workspace}` : '', x.detail ? h('small', {}, x.detail) : null, x.ok ? null : h('small', { className: 'bad' }, x.error)))) : [h('p', {}, 'No agent has connected yet.')]))

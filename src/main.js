@@ -5,6 +5,7 @@ const { createApi } = require('./server');
 const { LEVELS, safeUrl } = require('./access');
 const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
+const importer = require('./importer');
 const { Updater } = require('./updater');
 const { Extensions, storeId } = require('./extensions');
 
@@ -39,7 +40,7 @@ function changed(save = true) {
 function snapshot() {
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
-    workspaces: S().workspaces.map((w) => ({ ...w, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
+    workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
     colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact && !approvals.size, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: store.activity.slice(0, 200),
     ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(), update: updater.state,
@@ -51,7 +52,7 @@ function pageExtras(t) {
   const w = current().w, v = t && views.get(t.id);
   return {
     bookmarked: !!t?.url && w.bookmarks.some((b) => b.url === t.url), find: find && find.tab === t?.id ? { text: find.text, at: find.at, count: find.count } : null, zoom: v ? Math.round(v.webContents.getZoomFactor() * 100) : 100,
-    storeItem: /^https:\/\/chromewebstore\.google\.com\/detail\//.test(t?.url || '') && storeId(t.url) ? { id: storeId(t.url), on: !!S().extensions.find((x) => x.id === storeId(t.url))?.on.includes(w.id) } : null,
+    storeItem: inStore(t?.url) ? { id: storeId(t.url), on: !!S().extensions.find((x) => x.id === storeId(t.url))?.on.includes(w.id) } : null,
     logins: t && loginForms.has(t.id) ? passwords.matches(w.id, t.url) : [], loginOffer: passwords.offerFor(w.id)
   };
 }
@@ -152,7 +153,8 @@ function ensureView(tid) {
   const visited = () => { const u = wc.getURL(); if (loadable(u) && !safeUrl(u)) return upd({ url: u }); if (!safeUrl(u)) return; upd({ url: u }); store.addHistory(w.id, u, wc.getTitle()); };
   wc.on('found-in-page', (e, r) => { if (find?.tab === tid && r.finalUpdate) { find.at = r.activeMatchOrdinal; find.count = r.matches; changed(false); } });
   wc.on('did-navigate', () => { loginForms.delete(tid); if (find?.tab === tid) find = null; if (host(wc.getURL()) !== iconHost) { iconHost = host(wc.getURL()); dropIcon(tid); } if (safeUrl(wc.getURL()) && errors.delete(tid)) show(); visited(); });
-  wc.on('did-navigate-in-page', (e, u, main) => main && visited());
+  wc.on('dom-ready', () => storeButton(tid));
+  wc.on('did-navigate-in-page', (e, u, main) => { if (main) { visited(); storeButton(tid); } });
   wc.on('page-title-updated', (e, title) => { upd({ title }); const h = store.history(w.id)[0]; if (h?.url === wc.getURL()) h.title = title; });
   wc.on('did-start-loading', () => { loading.add(tid); changed(false); });
   wc.on('did-stop-loading', () => { loading.delete(tid); changed(false); });
@@ -189,6 +191,18 @@ function popups(wc, wid) {
   });
   wc.on('did-create-window', (child) => popups(child.webContents, wid));
 }
+// The Chrome Web Store only offers its own button to browsers it knows, so WorkBro puts one on the page.
+const inStore = (u) => (/^https:\/\/chromewebstore\.google\.com\/detail\//.test(u || '') ? storeId(u) : null);
+function storeButton(tid) {
+  const { w } = findTab(tid), f = views.get(tid)?.webContents.mainFrame; if (!w || !f || !/^https:\/\/chromewebstore\.google\.com\//.test(f.url)) return;
+  const xid = inStore(f.url); f.send('store-button', xid && { on: !!S().extensions.find((x) => x.id === xid)?.on.includes(w.id), busy: installing, workspace: w.name });
+}
+let installing = false;
+async function installFrom(link, w) {
+  if (installing) return; installing = true; storeButtons();
+  try { return await attempt(() => extensions.install(win, w.id, w.name, link), (ok) => ok && `Extension added to ${w.name}. Reload open pages to use it.`); } finally { installing = false; storeButtons(); }
+}
+const storeButtons = () => { for (const tid of views.keys()) storeButton(tid); };
 function dropView(tid) {
   const v = views.get(tid); views.delete(tid); loginForms.delete(tid); dropIcon(tid); errors.delete(tid); loading.delete(tid);
   if (v) { win.contentView.removeChildView(v); v.webContents.close(); }
@@ -272,6 +286,15 @@ const commands = {
   menu: () => { Menu.buildFromTemplate(template()).popup({ window: win }); },
   bookmark: () => { const { w, t } = current(); if (!t || !safeUrl(t.url)) return; const i = w.bookmarks.findIndex((b) => b.url === t.url); if (i < 0) w.bookmarks.push({ url: t.url, title: t.title || t.url }); else w.bookmarks.splice(i, 1); changed(); },
   removeBookmark: (url) => { const { w } = current(); w.bookmarks = w.bookmarks.filter((b) => b.url !== url); changed(); },
+  bookmarks: (q = '') => { q = String(q).toLowerCase(); return current().w.bookmarks.filter((b) => `${b.title} ${b.url} ${b.folder || ''}`.toLowerCase().includes(q)).slice(0, 1000); },
+  browserProfiles: () => importer.profiles(),
+  importBrowser: (pid, target, what = {}) => attempt(async () => {
+    const p = importer.profiles().find((p) => p.id === pid); if (!p) throw new Error('That browser profile was not found.');
+    const marks = what.bookmarks === true ? importer.bookmarks(pid) : [], past = what.history === true ? importer.history(pid) : []; // read everything first, so a failure changes nothing
+    const w = target === 'new' ? browser.createWorkspace(p.name.slice(0, 60)) : wsOf(target); if (!w) throw new Error('That workspace no longer exists.');
+    const have = new Set(w.bookmarks.map((b) => b.url)); let n = 0; for (const b of marks) if (!have.has(b.url)) { have.add(b.url); w.bookmarks.push(b); n++; }
+    const h = store.mergeHistory(w.id, past); selectWs(w.id); changed(); return [what.bookmarks && `${n} bookmarks`, what.history && `${h} history entries`].filter(Boolean).join(' and ') + ` added to ${w.name}`;
+  }, (m) => m),
   importBookmarks: async () => {
     const f = await pick('Bookmarks file exported from Edge or Chrome', ['html', 'htm']); if (!f) return;
     const { w } = current(), text = (s) => s.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]); let n = 0;
@@ -297,10 +320,10 @@ const commands = {
     if (!text) { wc.stopFindInPage('clearSelection'); find = null; return changed(false); }
     const next = find?.tab === t.id && find.text === text; if (!next) find = { tab: t.id, text, at: 0, count: 0 }; wc.findInPage(text, { findNext: !next, forward: !back });
   },
-  installExtension: (link) => attempt(() => extensions.install(win, current().w.id, current().w.name, link), (ok) => ok && 'Extension added. Reload open pages to use it.'),
+  installExtension: (link) => installFrom(link, current().w),
   loadUnpacked: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose a folder that contains manifest.json' }); if (!r.canceled) await attempt(() => extensions.add(win, current().w.id, current().w.name, r.filePaths[0], 'folder'), (ok) => ok && 'Extension added.'); },
-  toggleExtension: (xid, wid, on) => wsOf(wid) && extensions.toggle(xid, wid, on === true),
-  removeExtension: async (xid) => { const x = S().extensions.find((x) => x.id === xid); if (!x) return; const r = await dialog.showMessageBox(win, { message: `Remove "${x.name}" from all workspaces?`, buttons: ['Remove', 'Cancel'], defaultId: 1, cancelId: 1 }); if (!r.response) await extensions.remove(xid); },
+  toggleExtension: async (xid, wid, on) => { if (wsOf(wid)) { await extensions.toggle(xid, wid, on === true); storeButtons(); } },
+  removeExtension: async (xid) => { const x = S().extensions.find((x) => x.id === xid); if (!x) return; const r = await dialog.showMessageBox(win, { message: `Remove "${x.name}" from all workspaces?`, buttons: ['Remove', 'Cancel'], defaultId: 1, cancelId: 1 }); if (!r.response) { await extensions.remove(xid); storeButtons(); } },
   pressExtension: (xid, rect) => attempt(() => { const { w, t } = current(), v = t && views.get(t.id); if (!v) throw new Error('Open a website first, then use the extension.'); extensions.press(xid, w.id, v.webContents, rect); }),
   extensionOptions: (xid) => { const u = extensions.optionsUrl(xid), { w } = current(); if (u && S().extensions.find((x) => x.id === xid)?.on.includes(w.id)) browser.openTab(w.id, u); else notice('This extension has no options, or is off in this workspace.'); },
   passwords: () => ({ available: passwords.available, list: passwords.list(current().w.id) }),
@@ -349,7 +372,7 @@ function template() {
     I('Full screen', 'F11', () => win.setFullScreen(!win.isFullScreen())), sep,
     P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
     P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('open-find'); }),
-    { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
+    { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), P('Import from another browser', 'import'), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
     P('This workspace', 'workspace'), P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
@@ -378,6 +401,7 @@ app.whenReady().then(async () => {
   }) });
   // Messages from web pages. Only a tab's own top page counts, and its address is taken from the browser, not from the page.
   const fromTab = (e) => { for (const [tid, v] of views) if (v.webContents === e.sender && e.senderFrame === e.sender.mainFrame) return { ...findTab(tid), url: e.senderFrame.url }; };
+  ipcMain.on('store-install', (e) => { const x = fromTab(e), xid = x?.t && inStore(x.url); if (xid) installFrom(xid, x.w); });
   ipcMain.on('login-form', (e, has) => { const x = fromTab(e); if (x?.t) { has === true ? loginForms.add(x.t.id) : loginForms.delete(x.t.id); changed(false); } });
   ipcMain.on('login-used', (e, d) => { const x = fromTab(e); if (x?.t && S().settings.savePasswords && passwords.offer(x.w.id, x.url, d?.username || '', d?.password)) changed(false); });
   win = new BrowserWindow({ width: 1360, height: 860, minWidth: 720, minHeight: 480, title: 'WorkBro', icon: path.join(__dirname, '../ui/icon.png'), backgroundColor: '#e9ece8', autoHideMenuBar: true,
