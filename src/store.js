@@ -7,7 +7,7 @@ class Store {
     this.dir = dir; fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
     this.dirty = new Map();
     this.state = this.load('state.json', null) || this.defaults();
-    this.state.settings = { search: 'google', theme: 'system', downloadDir: '', askDownload: false, savePasswords: true, ...this.state.settings };
+    this.state.settings = { search: 'google', theme: 'system', downloadDir: '', askDownload: false, savePasswords: true, agentShow: true, ...this.state.settings };
     this.state.extensions ||= [];
     // Earlier versions used colourful emoji; these are their outline versions.
     const E = { '🏠': 'house', '💼': 'briefcase', '👤': 'user', '👨‍👩‍👧': 'users', '❤️': 'heart', '⭐': 'star', '🔥': 'flame', '🚀': 'rocket', '💡': 'lightbulb', '🎯': 'target', '📌': 'pin', '📅': 'calendar', '📁': 'folder', '📊': 'chart-column', '📈': 'trending-up', '💰': 'coins', '🧾': 'receipt', '🛒': 'shopping-cart', '🛍️': 'shopping-bag', '📦': 'package', '🏢': 'building-2', '🏛️': 'landmark', '🏥': 'hospital', '🎓': 'graduation-cap', '📚': 'book-open', '✏️': 'pencil', '🎨': 'palette', '🖌️': 'paintbrush', '📷': 'camera', '🎬': 'clapperboard', '🎙️': 'mic', '🎧': 'headphones', '🎮': 'gamepad-2', '🌐': 'globe', '💬': 'message-circle', '📣': 'megaphone', '📧': 'mail', '📱': 'smartphone', '💻': 'laptop', '🤖': 'bot', '⚙️': 'settings', '🛠️': 'wrench', '🔒': 'lock', '🧪': 'flask-conical', '🧵': 'scissors', '👗': 'shirt', '🍼': 'baby', '🌱': 'sprout', '✈️': 'plane', '⚽': 'trophy', '☕': 'coffee' };

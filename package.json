@@ -1,7 +1,7 @@
 {
   "name": "workbro",
   "productName": "WorkBro",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "One window, many isolated workspaces, with permissioned access for AI agents",
   "author": "thealihamza",
   "main": "src/main.js",

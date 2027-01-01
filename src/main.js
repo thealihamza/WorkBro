@@ -103,7 +103,7 @@ const browser = {
   openTab(wid, url = '', { focus = true } = {}) {
     const w = wsOf(wid), t = { id: id('tab'), url, title: url ? '' : 'New tab' };
     w.tabs.push(t); if (focus || !w.activeTab) w.activeTab = t.id;
-    if (url) { const v = ensureView(t.id); v.webContents.loadURL(url).catch(() => {}); }
+    if (url) { const v = ensureView(t.id); load(v.webContents, url); }
     show(); changed(); return t;
   },
   closeTab(tid) {
@@ -115,12 +115,12 @@ const browser = {
   },
   navigate(tid, url) {
     const { t } = findTab(tid); if (!t || !loadable(url)) return;
-    const v = ensureView(tid); errors.delete(tid); t.url = url; v.webContents.loadURL(url).catch(() => {}); show(); changed();
+    const v = ensureView(tid); errors.delete(tid); t.url = url; load(v.webContents, url); show(); changed();
   },
-  back(tid) { const h = views.get(tid)?.webContents.navigationHistory; if (h?.canGoBack()) h.goBack(); },
+  back(tid) { const wc = views.get(tid)?.webContents; if (wc) step(wc, -1); },
   async contents(tid) {
     const { t } = findTab(tid); if (!t?.url) throw new Error('This tab is empty. Use navigate first.');
-    if (!views.has(tid)) { ensureView(tid).webContents.loadURL(t.url).catch(() => {}); await this.settled(tid); }
+    if (!views.has(tid)) { load(ensureView(tid).webContents, t.url); await this.settled(tid); }
     return views.get(tid).webContents;
   },
   async picture(wc) {
@@ -129,6 +129,13 @@ const browser = {
     try { const r = await Promise.race([wc.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 70 }), new Promise((_, no) => setTimeout(() => no(new Error('The screenshot took too long.')), 10000))]); return r.data; }
     finally { if (mine && wc.debugger.isAttached()) wc.debugger.detach(); }
   },
+  // Put a tab in front of the user: its workspace, the tab itself, and the WorkBro window.
+  reveal(tid, by) {
+    const { w, t } = findTab(tid); if (!t) return;
+    w.activeTab = tid; S().activeWorkspace = w.id; panel = false; win.webContents.send('close-panel'); show(); changed(); win.webContents.focus(); // typing already in progress must not land in the new page
+    if (win.isMinimized()) win.restore(); win.show(); win.setAlwaysOnTop(true); win.moveTop(); win.setAlwaysOnTop(false); win.focus();
+    notice(`${by} is showing you ${t.title || t.url || 'a new tab'}`);
+  },
   // Wait for loading to finish, but never longer than 20 seconds.
   async settled(tid, pause = 250) {
     await new Promise((r) => setTimeout(r, pause));
@@ -136,6 +143,13 @@ const browser = {
   },
   markAgent(tid) { agentSeen.set(tid, Date.now()); changed(false); setTimeout(() => changed(false), 4100); }
 };
+
+// WorkBro tells websites its own name. WhatsApp mistakes that for an old Chrome and refuses to open, although the engine is current,
+// so WhatsApp alone gets the name of the Chromium engine. Google sign-in and every other site still see WorkBro.
+const PLAIN = (ua) => ua.replace(/ (?:workbro|electron)\/\S+/gi, '');
+const nameFor = (url) => { let h = ''; try { h = new URL(url).hostname; } catch {} return /(^|\.)whatsapp\.com$/.test(h) ? PLAIN(app.userAgentFallback) : app.userAgentFallback; };
+function load(wc, url) { wc.setUserAgent(nameFor(url)); return wc.loadURL(url).catch(() => {}); }
+function step(wc, by) { const h = wc.navigationHistory, e = h.canGoToOffset(by) && h.getEntryAtIndex(h.getActiveIndex() + by); if (e) { wc.setUserAgent(nameFor(e.url)); h.goToOffset(by); } }
 
 // ---------- Tabs ----------
 const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
@@ -169,12 +183,15 @@ function ensureView(tid) {
       changed(false);
     } catch {}
   });
-  wc.on('will-navigate', (d) => { if (!safeUrl(d.url) && !(loadable(d.url) && loadable(wc.getURL()) && !safeUrl(wc.getURL()))) d.preventDefault(); });
+  wc.on('will-navigate', (d) => { if (!safeUrl(d.url) && !(loadable(d.url) && loadable(wc.getURL()) && !safeUrl(wc.getURL()))) return d.preventDefault(); turn(d); });
+  // Entering or leaving WhatsApp through a link or redirect: start that page again under the right name.
+  const turn = (d) => { if (d.isMainFrame !== false && safeUrl(d.url) && wc.getUserAgent() !== nameFor(d.url)) { d.preventDefault(); setImmediate(() => wc.isDestroyed() || load(wc, d.url)); } };
+  wc.on('will-redirect', turn);
   wc.on('context-menu', (e, p) => {
     const m = [];
     if (safeUrl(p.linkURL)) m.push({ label: 'Open link in new tab', click: () => browser.openTab(w.id, p.linkURL, { focus: false }) }, { label: 'Copy link', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (p.isEditable) m.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText) m.push({ role: 'copy' });
-    m.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { label: 'Save page as…', click: () => savePage(wc) }, { label: 'Print…', click: () => wc.print({}, () => {}) });
+    m.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => step(wc, -1) }, { label: 'Reload', click: () => wc.reload() }, { label: 'Save page as…', click: () => savePage(wc) }, { label: 'Print…', click: () => wc.print({}, () => {}) });
     if (p.hasImageContents && safeUrl(p.srcURL)) m.push({ label: 'Save image', click: () => wc.downloadURL(p.srcURL) });
     const extra = extensions.host(w.id)?.getContextMenuItems(wc, p) || []; if (extra.length) m.push({ type: 'separator' }, ...extra);
     Menu.buildFromTemplate(m).popup();
@@ -231,7 +248,7 @@ const loadable = (u) => safeUrl(u) || /^chrome-extension:\/\/[a-p]{32}\//.test(u
 let shownTab;
 function show() {
   const { t } = current();
-  if (t?.url && !views.has(t.id)) ensureView(t.id).webContents.loadURL(t.url).catch(() => {}); // saved tabs load when first opened
+  if (t?.url && !views.has(t.id)) load(ensureView(t.id).webContents, t.url); // saved tabs load when first opened
   if (t && views.has(t.id) && shownTab !== t.id) { shownTab = t.id; extensions.host(current().w.id)?.selectTab(views.get(t.id).webContents); }
   for (const [tid, v] of views) { const on = tid === t?.id && !panel && !!t.url && !errors.has(tid); v.setBounds(area()); v.setVisible(on); }
   showAssistant();
@@ -295,7 +312,7 @@ const commands = {
   },
   go: (text) => { if (!String(text).trim()) return; const { w, t } = current(), u = toUrl(String(text)); if (t) browser.navigate(t.id, u); else browser.openTab(w.id, u); views.get(current().t.id)?.webContents.focus(); },
   back: () => { const { t } = current(); if (t) browser.back(t.id); },
-  forward: () => { const { t } = current(), h = t && views.get(t.id)?.webContents.navigationHistory; if (h?.canGoForward()) h.goForward(); },
+  forward: () => { const { t } = current(), wc = t && views.get(t.id)?.webContents; if (wc) step(wc, 1); },
   reload: () => { const { t } = current(); if (!t?.url) return; if (errors.has(t.id)) browser.navigate(t.id, t.url); else views.get(t.id)?.webContents.reload(); },
   compact: toggleCompact,
   top: (h) => { h = Math.round(h); if (h >= 40 && h <= 600 && h !== topHeight) { topHeight = h; show(); } },
@@ -330,7 +347,7 @@ const commands = {
   set: (key, value) => {
     const s = S().settings;
     if (key === 'search' && SEARCH[value]) s.search = value; else if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) nativeTheme.themeSource = s.theme = value;
-    else if (key === 'askDownload' || key === 'savePasswords') s[key] = value === true; changed();
+    else if (['askDownload', 'savePasswords', 'agentShow'].includes(key)) s[key] = value === true; changed();
   },
   chooseDownloadDir: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: downloads.dir() }); if (!r.canceled) { S().settings.downloadDir = r.filePaths[0]; changed(); } },
   clearData: async (what) => {
@@ -442,6 +459,9 @@ app.whenReady().then(async () => {
   try { await api.start(PORT); }
   catch (e) { serverError = e.code === 'EADDRINUSE' ? `Port ${PORT} is already used by another program, so agents can't connect.` : e.message; }
   await Promise.all(S().workspaces.map((w) => extensions.attach(w.id)));
+  if (!S().whatsappReset) { // earlier versions may have stored WhatsApp's "update Chrome" page
+    await Promise.all(S().workspaces.map((w) => sessionFor(w.id).clearStorageData({ origin: 'https://web.whatsapp.com', storages: ['serviceworkers', 'cachestorage'] }).catch(() => {}))); S().whatsappReset = true; store.save();
+  }
   await win.loadFile(path.join(__dirname, '../ui/index.html')); show(); changed(false);
 });
 app.on('before-quit', () => { remote?.child?.kill(); store?.flush(); });

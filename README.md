@@ -34,7 +34,7 @@ Set these for the whole environment, a workspace or one tab. The most specific c
 
 Sensitive steps are recognised from English button labels (send, post, pay, delete and so on) and form submits. That is a safety net, not a guarantee, so use "Ask me before each action" for important accounts. Agents can't type into fields that a page marks as password, card or one-time code.
 
-Agents can list, open and close tabs, read pages, take screenshots, scroll, click and type. They can't see saved passwords or open extension pages.
+Ask an agent to open or show something and it brings that tab to the front of your screen, switching workspace if needed. You can turn this off in Settings. Agents can list, open and close tabs, read pages, take screenshots, scroll, click and type. They can't see saved passwords or open extension pages.
 
 ## Workspaces
 Right-click a workspace button to change its name, icon or colour. The icon can be an outline icon that follows the theme, or a logo from a PNG, JPG or ICO file. When the sidebar is hidden, a slim strip still shows every open tab by its icon; right-click a tab for more options.

@@ -168,7 +168,7 @@ const panels = {
       row('Search engine', 'Used when you type words in the address bar', choose('search', { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' })),
       row('Appearance', '', choose('theme', { system: 'Same as Windows', light: 'Light', dark: 'Dark' })),
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
-      row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
+      row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Let agents bring tabs to the front', s.agentShow, (on) => call('set', 'agentShow', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
       h('h2', { className: 'sec' }, `Clear browsing data in ${ws().name}`), h('div', { className: 'checks' }, check('History', true, (on) => { what.history = on; }), check('Cached files', true, (on) => { what.cache = on; }), check('Cookies and site data (signs you out)', false, (on) => { what.cookies = on; })), h('p', { style: 'margin-top:12px' }, h('button', { className: 'btn', onclick: () => call('clearData', what) }, 'Clear data…')),
       h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history', 'import'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
   },
@@ -187,7 +187,7 @@ $('#menu').onclick = () => call('menu'); $('#star').onclick = () => call('bookma
 $('#findtext').oninput = (e) => { call('find', e.target.value); };
 $('#findtext').addEventListener('keydown', (e) => { if (e.key === 'Enter') call('find', e.target.value, e.shiftKey); if (e.key === 'Escape') closeFind(); });
 $('#findnext').onclick = () => call('find', $('#findtext').value); $('#findprev').onclick = () => call('find', $('#findtext').value, true); $('#findclose').onclick = closeFind;
-wb.onOpenPanel(open); wb.onOpenFind(openFind);
+wb.onClosePanel(close); wb.onOpenPanel(open); wb.onOpenFind(openFind);
 $('#wsicon').onclick = () => open('workspace');
 $('#newtab').onclick = () => { close(); call('newTab'); };
 $('#wsdelete').onclick = () => call('deleteWorkspace', S.activeWorkspace);

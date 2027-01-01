@@ -50,20 +50,31 @@ function createApi({ store, browser, askUser, changed }) {
       await permit(a, 'sensitive', { wsId: w.id }, `Permanently delete workspace "${w.name}" with its tabs, logins and history`);
       await browser.deleteWorkspace(w.id); return { ok: true };
     },
-    async open_tab(a, { workspace_id, url }) {
+    async show_tab(a, { tab_id }) {
+      const { w, t } = needTab(a, tab_id); if (!store.state.settings.agentShow) fail('The user has turned off "Let agents bring tabs to the front" in Settings.');
+      await permit(a, 'act', { wsId: w.id, tabId: t.id }, `Show you the tab "${t.title || t.url || 'New tab'}"`);
+      browser.reveal(t.id, a.name); await browser.settled(t.id); return { ...tabOut(a, w, t), on_screen: true };
+    },
+    async show_workspace(a, { workspace_id }) {
+      const w = needWs(a, workspace_id); if (!store.state.settings.agentShow) fail('The user has turned off "Let agents bring tabs to the front" in Settings.');
+      await permit(a, 'act', { wsId: w.id }, `Switch to the workspace "${w.name}"`);
+      const t = w.tabs.find((t) => t.id === w.activeTab) || browser.openTab(w.id); browser.reveal(t.id, a.name); return { workspace_id: w.id, name: w.name, on_screen: true };
+    },
+    async open_tab(a, { workspace_id, url, show = true }) {
       const w = needWs(a, workspace_id); checkUrl(url);
       await permit(a, 'act', { wsId: w.id }, `Open ${url} in "${w.name}"`);
-      const t = browser.openTab(w.id, url, { focus: false }); await browser.settled(t.id); return tabOut(a, w, t);
+      const t = browser.openTab(w.id, url, { focus: false }), front = show !== false && store.state.settings.agentShow; if (front) browser.reveal(t.id, a.name);
+      await browser.settled(t.id); return { ...tabOut(a, w, t), on_screen: front };
     },
     async close_tab(a, { tab_id }) {
       const { w, t } = needTab(a, tab_id);
       await permit(a, 'act', { wsId: w.id, tabId: t.id }, `Close the tab "${t.title || t.url}"`);
       browser.closeTab(t.id); return { ok: true };
     },
-    async navigate(a, { tab_id, url }) {
+    async navigate(a, { tab_id, url, show = false }) {
       const { w, t } = needTab(a, tab_id); checkUrl(url);
       await permit(a, 'act', { wsId: w.id, tabId: t.id }, `Go to ${url} in the tab "${t.title || t.url}"`);
-      browser.navigate(t.id, url); await browser.settled(t.id); return tabOut(a, w, t);
+      browser.navigate(t.id, url); if (show === true && store.state.settings.agentShow) browser.reveal(t.id, a.name); await browser.settled(t.id); return tabOut(a, w, t);
     },
     async go_back(a, { tab_id }) {
       const { w, t } = needTab(a, tab_id);
