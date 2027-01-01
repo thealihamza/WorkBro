@@ -30,6 +30,8 @@ globalThis.__wb ||= (() => {
       }
       return { url: location.href, title: document.title, text: document.body ? document.body.innerText : '', elements };
     },
+    scroll(d) { const big = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],[role=feed],div')].find((e) => e && e.clientHeight > innerHeight * 0.5 && e.scrollHeight > e.clientHeight + 50 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))) || document.scrollingElement;
+      big.scrollBy(0, d * innerHeight * 0.85); return { at: Math.round(big.scrollTop), of: big.scrollHeight - big.clientHeight }; },
     describe(ref) { return { ...info(get(ref)), url: location.href }; },
     click(ref, want) {
       const e = get(ref);

@@ -1,7 +1,7 @@
 {
   "name": "workbro",
   "productName": "WorkBro",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "One window, many isolated workspaces, with permissioned access for AI agents",
   "author": "thealihamza",
   "main": "src/main.js",
@@ -9,7 +9,7 @@
   "repository": "github:thealihamza/WorkBro",
   "scripts": {
     "start": "electron .",
-    "test": "node test/access.test.js && node test/e2e.js",
+    "test": "node test/access.test.js && node test/crx.test.js && node test/e2e.js",
     "dist": "electron-builder --win nsis --publish never"
   },
   "build": {
@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "electron-chrome-extensions": "4.10.0",
     "zod": "^4.6.7"
   }
 }

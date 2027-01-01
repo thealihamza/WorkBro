@@ -1,0 +1,13 @@
+const assert = require('assert'), crypto = require('crypto'), zlib = require('zlib'), fs = require('fs'), os = require('os'), path = require('path'), { unpack, idOf } = require('../src/crx');
+function zip(files) { const L = [], C = []; let at = 0; for (const [name, text] of files) { const n = Buffer.from(name), raw = Buffer.from(text), d = zlib.deflateRawSync(raw), l = Buffer.alloc(30), c = Buffer.alloc(46);
+  l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(8, 8); l.writeUInt32LE(d.length, 18); l.writeUInt16LE(n.length, 26); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(d.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42); L.push(l, n, d); C.push(c, n); at += 30 + n.length + d.length; }
+  const cd = Buffer.concat(C), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(at, 16); return Buffer.concat([...L, cd, e]); }
+const vi = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return Buffer.from(o); }, f = (k, b) => Buffer.concat([vi(k * 8 + 2), vi(b.length), b]);
+const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }), key = publicKey.export({ type: 'spki', format: 'der' }), cid = crypto.createHash('sha256').update(key).digest().subarray(0, 16);
+function crx(files) { const z = zip(files), sd = f(1, cid), len = Buffer.alloc(4); len.writeUInt32LE(sd.length); const sig = crypto.sign('sha256', Buffer.concat([Buffer.from('CRX3 SignedData\0'), len, sd, z]), privateKey), h = Buffer.concat([f(2, Buffer.concat([f(1, key), f(2, sig)])), f(10000, sd)]), p = Buffer.alloc(12); p.write('Cr24'); p.writeUInt32LE(3, 4); p.writeUInt32LE(h.length, 8); return Buffer.concat([p, h, z]); }
+const top = fs.mkdtempSync(path.join(os.tmpdir(), 'crx-')), dir = path.join(top, 'x'), good = crx([['manifest.json', '{"name":"T"}'], ['js/a.js', 'hi']]);
+unpack(good, idOf(cid), dir); assert.equal(fs.readFileSync(path.join(dir, 'js/a.js'), 'utf8'), 'hi'); assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'))).key, key.toString('base64'));
+const bent = Buffer.from(good); bent[bent.length - 60] ^= 1; assert.throws(() => unpack(bent, idOf(cid), dir), /signature/);
+assert.throws(() => unpack(good, 'a'.repeat(32), dir), /different extension/);
+for (const n of ['../evil.js', 'C:\\evil.js', '/evil.js']) assert.throws(() => unpack(crx([['manifest.json', '{}'], [n, 'x']]), idOf(cid), dir), /unsafe/);
+assert(!fs.existsSync(path.join(top, 'evil.js'))); fs.rmSync(top, { recursive: true }); console.log('extension packages: ok');

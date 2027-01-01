@@ -26,11 +26,22 @@ Set these for the whole environment, a workspace or one tab. The most specific c
 
 Sensitive steps are recognised from English button labels (send, post, pay, delete and so on) and form submits. That is a safety net, not a guarantee, so use "Ask me before each action" for important accounts. Agents can't type into fields that a page marks as password, card or one-time code.
 
+Agents can list, open and close tabs, read pages, take screenshots, scroll, click and type. They can't see saved passwords or open extension pages.
+
+## Browser features
+Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, print, screenshot, find on page and settings. Bookmarks, history, passwords and logins belong to one workspace; an extension can be switched on for the workspaces you choose.
+
+**Moving from Edge or Chrome:** export bookmarks as HTML and passwords as CSV, then use **Import from file** on those pages. Delete the CSV afterwards, because anyone can read it.
+
+**Extensions:** open one in the Chrome Web Store and use the Add button in the sidebar. WorkBro checks its signature before installing. Electron supports only part of Chrome's extension system, so some won't work, including any that need a side panel or browser control, such as Claude in Chrome. Extensions don't update themselves: remove and add one again to update it.
+
+**Passwords** are encrypted with Windows' own protection for your Windows account.
+
 ## Shortcuts
-Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, F12 page tools
+Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, F12 page tools
 
 ## Not included yet
-Chrome extensions, saved passwords, sync, auto-update, bookmarks, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
+Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync, auto-update, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
 
 ## Development
 `npm ci`, then `npm start` or `npm test`.

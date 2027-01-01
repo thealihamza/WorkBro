@@ -11,6 +11,9 @@ const ws = () => S.workspaces.find((w) => w.id === S.activeWorkspace), tab = () 
 const title = (t) => t.title || t.url.replace(/^https?:\/\/(www\.)?/, '') || 'New tab';
 const when = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+let finding = null; const was = {};
+// Rebuild a part of the sidebar only when its data changed.
+function same(sel, data, build) { const k = JSON.stringify(data ?? null); if (was[sel] !== k) { was[sel] = k; $(sel).replaceChildren(...build(data).filter(Boolean)); } }
 function draw(s) {
   S = s; const w = ws(), t = tab();
   document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact);
@@ -25,13 +28,22 @@ function draw(s) {
   $('#tabs').scrollTop = top;
   $('#switcher').replaceChildren(...S.workspaces.map((x) => { const b = h('button', { title: x.name, className: x.id === w.id ? 'on' : '', onclick: () => call('selectWorkspace', x.id) }, x.name.slice(0, 2)); b.style.setProperty('--c', x.color); return b; }),
     h('button', { title: 'New workspace', onclick: async () => { close(); await call('createWorkspace', 'New workspace'); setTimeout(() => $('#wsname').select(), 60); } }, '+'));
+  $('#star').textContent = S.bookmarked ? '★' : '☆'; $('#star').classList.toggle('on', S.bookmarked); $('#star').hidden = !t?.url;
+  $('#findcount').textContent = S.find ? `${S.find.at} of ${S.find.count}` : '';
+  if (finding && finding !== t?.id) { finding = null; $('#find').hidden = true; }
+  same('#exts', S.extensions.filter((x) => x.on.includes(w.id)).map((x) => [x.id, x.name, x.icon]), (list) => list.map(([id, name, icon]) => h('button', { title: name, 'aria-label': name, onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); call('pressExtension', id, { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }); } }, icon ? h('img', { src: icon, alt: '' }) : name[0])));
+  same('#cards', [S.storeItem, S.logins, S.loginOffer, w.name], ([item, logins, offer]) => [
+    item ? h('div', { className: 'card' }, item.on ? 'This extension is on in this workspace.' : h('button', { className: 'btn main', onclick: () => call('installExtension', item.id) }, `Add extension to ${w.name}`)) : '',
+    logins.length ? h('div', { className: 'card' }, h('p', {}, 'Fill in a saved login'), ...logins.map((l) => h('button', { className: 'btn', onclick: () => call('fillLogin', l.id) }, l.username || 'Saved password'))) : '',
+    offer ? (() => { const user = h('input', { value: offer.username, placeholder: 'Username or email', 'aria-label': 'Username' }); return h('div', { className: 'card' }, h('p', {}, `${offer.update ? 'Update' : 'Save'} the password for ${offer.origin.replace(/^https?:\/\//, '')} in ${w.name}?`), user, h('button', { className: 'btn main', onclick: () => call('answerLogin', true, user.value) }, offer.update ? 'Update' : 'Save'), ' ', h('button', { className: 'btn', onclick: () => call('answerLogin', false) }, 'Not now')); })() : '']);
+  same('#note', S.note, (n) => n ? [h('button', { onclick: () => n.open && open(n.open) }, n.text)] : []);
   const ids = S.approvals.map((a) => a.id).join();
   if ($('#approvals').dataset.ids !== ids) { $('#approvals').dataset.ids = ids;
     $('#approvals').replaceChildren(...S.approvals.map((a) => h('div', { className: 'approval' }, h('strong', {}, `${a.agent} is asking to:`), h('p', {}, a.what),
       h('button', { className: 'btn main', onclick: () => call('approve', a.id, true) }, 'Allow once'), ' ', h('button', { className: 'btn', onclick: () => call('approve', a.id, false) }, 'Deny')))); }
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
   // Redraw the main area only when what it shows has changed, so typing there isn't interrupted.
-  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], S.serverError]);
+  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && S.settings, S.serverError]);
   if (key !== drawn) { drawn = key; main(); }
 }
 function main() {
@@ -42,6 +54,9 @@ function main() {
   else m.replaceChildren();
   m.scrollTop = y;
 }
+const size = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.ceil(b / 1e3) + ' KB';
+const check = (name, on, fn) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }), name);
+const link = (text, url) => h('button', { style: 'padding:0;text-align:left', onclick: () => { close(); call('openUrl', url); } }, text);
 const NAMES = { none: 'No access', read: 'Read only', ask: 'Ask me before each action', act: 'Can act, asks for sensitive steps' };
 function picker(a, scope, target, value, inherit) {
   const s = h('select', { 'aria-label': 'Access', onchange: (e) => call('grant', a.id, scope, target, e.target.value || null) }, ...(inherit ? [h('option', { value: '' }, inherit)] : []), ...Object.entries(NAMES).map(([v, n]) => h('option', { value: v }, n)));
@@ -67,14 +82,54 @@ const panels = {
     return h('div', { className: 'panel' }, h('h1', {}, `History in ${ws().name}`), h('p', {}, 'Other workspaces keep their own history.'),
       h('div', { className: 'head' }, h('input', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: (e) => fill(e.target.value) }), h('button', { className: 'btn', onclick: async () => { await call('clearHistory', id); fill(''); } }, 'Clear history')), list);
   },
+  bookmarks: () => h('div', { className: 'panel' }, h('h1', {}, `Bookmarks in ${ws().name}`), h('p', {}, 'Press Ctrl+D or the star to bookmark a page. To bring yours over, export them from Edge as an HTML file.'),
+    h('div', { className: 'head' }, h('button', { className: 'btn', onclick: () => call('importBookmarks') }, 'Import from file')),
+    ...ws().bookmarks.map((b) => h('div', { className: 'set' }, h('div', {}, link(b.title, b.url), h('small', {}, b.url)), h('button', { className: 'btn', onclick: () => call('removeBookmark', b.url) }, 'Remove')))),
+  downloads: () => h('div', { className: 'panel' }, h('h1', {}, 'Downloads'), h('p', {}, `Files are saved in ${S.settings.downloadDir}.`),
+    S.downloads.length ? h('div', { className: 'head' }, h('button', { className: 'btn', onclick: () => call('download', 'clear') }, 'Clear list')) : h('p', {}, 'Nothing downloaded yet.'),
+    ...S.downloads.map((d) => h('div', { className: 'set' }, h('div', {}, d.name, h('small', {}, `${{ progressing: d.total ? `${size(d.got)} of ${size(d.total)}` : size(d.got), completed: size(d.got), cancelled: 'Cancelled', interrupted: 'Stopped' }[d.state]} · ${when(d.time)}`), d.state === 'progressing' && d.total ? h('progress', { max: d.total, value: d.got }) : null),
+      ...(d.state === 'progressing' ? [h('button', { className: 'btn', onclick: () => call('download', 'cancel', d.id) }, 'Cancel')] : d.state === 'completed' ? [h('button', { className: 'btn', onclick: () => call('download', 'open', d.id) }, 'Open'), h('button', { className: 'btn', onclick: () => call('download', 'reveal', d.id) }, 'Show in folder')] : [])))),
+  extensions() {
+    const url = h('input', { placeholder: 'Chrome Web Store link', 'aria-label': 'Chrome Web Store link' });
+    return h('div', { className: 'panel' }, h('h1', {}, 'Extensions'), h('p', {}, 'Open an extension in the Chrome Web Store and use the Add button in the sidebar, or paste its link here. Many simple extensions work. Ones that need a side panel or browser control, such as Claude in Chrome, do not.'),
+      h('div', { className: 'form' }, url, h('button', { className: 'btn main', onclick: () => call('installExtension', url.value) }, `Add to ${ws().name}`), h('button', { className: 'btn', onclick: () => { close(); call('openUrl', 'https://chromewebstore.google.com/'); } }, 'Open Web Store'), h('button', { className: 'btn', onclick: () => call('loadUnpacked') }, 'Load from folder')),
+      ...S.extensions.map((x) => h('div', { className: 'set' }, x.icon ? h('img', { src: x.icon, alt: '' }) : null, h('div', {}, `${x.name} ${x.version}`, h('small', {}, x.description), x.failed ? h('small', { className: 'bad' }, x.failed) : null,
+        h('div', { className: 'checks' }, ...S.workspaces.map((w) => check(w.name, x.on.includes(w.id), (on) => call('toggleExtension', x.id, w.id, on))))), h('button', { className: 'btn', onclick: () => { close(); call('extensionOptions', x.id); } }, 'Options'), h('button', { className: 'btn', onclick: () => call('removeExtension', x.id) }, 'Remove'))));
+  },
+  passwords() {
+    const list = h('div'), site = h('input', { placeholder: 'Website', 'aria-label': 'Website' }), user = h('input', { placeholder: 'Username or email', 'aria-label': 'Username or email' }), pass = h('input', { type: 'password', placeholder: 'Password', 'aria-label': 'Password' });
+    const fill = async () => { const r = await call('passwords'); list.replaceChildren(r.available ? '' : h('p', { className: 'warn' }, 'Encryption is not available on this computer, so passwords cannot be saved.'), ...r.list.map((p) => { const v = h('small', {}, p.username || 'No username'); let seen = false;
+      return h('div', { className: 'set' }, h('div', {}, p.origin.replace(/^https?:\/\//, ''), v), h('button', { className: 'btn', onclick: async (e) => { seen = !seen; v.textContent = seen ? `${p.username}   ${await call('showPassword', p.id)}` : p.username || 'No username'; e.target.textContent = seen ? 'Hide' : 'Show'; } }, 'Show'), h('button', { className: 'btn', onclick: () => call('copyPassword', p.id) }, 'Copy'), h('button', { className: 'btn', onclick: async (e) => { if (e.target.textContent !== 'Really delete?') return void (e.target.textContent = 'Really delete?'); await call('removePassword', p.id); fill(); } }, 'Delete')); })); };
+    fill();
+    return h('div', { className: 'panel' }, h('h1', {}, `Passwords in ${ws().name}`), h('p', {}, 'Encrypted for your Windows account, and never available to agents. Anyone using your Windows account can see them here. To bring yours over, export them from Edge as a CSV file.'),
+      h('div', { className: 'form' }, site, user, pass, h('button', { className: 'btn main', onclick: async () => { await call('addPassword', site.value, user.value, pass.value); pass.value = ''; fill(); } }, 'Save'), h('button', { className: 'btn', onclick: async () => { await call('importPasswords'); fill(); } }, 'Import from file')), list);
+  },
+  settings() {
+    const s = S.settings, what = { history: true, cache: true, cookies: false }, row = (name, hint, ...control) => h('div', { className: 'set' }, h('div', {}, name, hint ? h('small', {}, hint) : null), ...control);
+    const choose = (key, opts) => { const e = h('select', { 'aria-label': key, onchange: (e) => call('set', key, e.target.value) }, ...Object.entries(opts).map(([v, n]) => h('option', { value: v }, n))); e.value = s[key]; return e; };
+    return h('div', { className: 'panel' }, h('h1', {}, 'Settings'), h('p', {}, `WorkBro ${S.version}`),
+      row('Search engine', 'Used when you type words in the address bar', choose('search', { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' })),
+      row('Appearance', '', choose('theme', { system: 'Same as Windows', light: 'Light', dark: 'Dark' })),
+      row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
+      row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
+      h('h2', { className: 'sec' }, `Clear browsing data in ${ws().name}`), h('div', { className: 'checks' }, check('History', true, (on) => { what.history = on; }), check('Cached files', true, (on) => { what.cache = on; }), check('Cookies and site data (signs you out)', false, (on) => { what.cookies = on; })), h('p', { style: 'margin-top:12px' }, h('button', { className: 'btn', onclick: () => call('clearData', what) }, 'Clear data…')),
+      h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
+  },
   activity: () => h('div', { className: 'panel' }, h('h1', {}, 'Agent activity'), h('p', {}, 'Everything agents did or tried to do.'),
     ...(S.activity.length ? S.activity.map((x) => h('div', { className: 'item' }, h('time', {}, when(x.time)), h('div', {}, `${x.agent}: ${x.action.replace(/_/g, ' ')}`, x.workspace ? ` in ${x.workspace}` : '', x.detail ? h('small', {}, x.detail) : null, x.ok ? null : h('small', { className: 'bad' }, x.error)))) : [h('p', {}, 'No agent has connected yet.')]))
 };
 function open(p) { panel = p; call('panel', true); draw(S); }
+function openFind() { if (!tab()?.url) return; close(); finding = tab().id; $('#find').hidden = false; $('#findtext').focus(); $('#findtext').select(); }
+function closeFind() { finding = null; $('#find').hidden = true; call('find', ''); }
 function close() { if (!panel) return; panel = null; fresh = null; call('panel', false); draw(S); }
 
 for (const b of document.querySelectorAll('[data-panel]')) b.onclick = () => panel === b.dataset.panel ? close() : open(b.dataset.panel);
 for (const id of ['back', 'forward', 'reload', 'compact']) $('#' + id).onclick = () => call(id);
+$('#menu').onclick = () => call('menu'); $('#star').onclick = () => call('bookmark');
+$('#findtext').oninput = (e) => { call('find', e.target.value); };
+$('#findtext').addEventListener('keydown', (e) => { if (e.key === 'Enter') call('find', e.target.value, e.shiftKey); if (e.key === 'Escape') closeFind(); });
+$('#findnext').onclick = () => call('find', $('#findtext').value); $('#findprev').onclick = () => call('find', $('#findtext').value, true); $('#findclose').onclick = closeFind;
+wb.onOpenPanel(open); wb.onOpenFind(openFind);
 $('#newtab').onclick = () => { close(); call('newTab'); };
 $('#wsdelete').onclick = () => call('deleteWorkspace', S.activeWorkspace);
 $('#wsname').onchange = (e) => call('renameWorkspace', S.activeWorkspace, e.target.value);

@@ -16,6 +16,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: node test/access.test.js
+      - run: node test/crx.test.js
       - name: Build the installer
         run: npm run dist
       - name: Install it and test the installed app
@@ -28,6 +29,7 @@ jobs:
           Get-Process WorkBro -ErrorAction SilentlyContinue | Stop-Process -Force
           New-Item shots -ItemType Directory | Out-Null
           $env:WORKBRO_EXE = $exe
+          $env:WEB_STORE = "1"
           $env:SHOTS = "$PWD\shots"
           node test/e2e.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

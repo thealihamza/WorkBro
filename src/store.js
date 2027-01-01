@@ -7,6 +7,9 @@ class Store {
     this.dir = dir; fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
     this.dirty = new Map();
     this.state = this.load('state.json', null) || this.defaults();
+    this.state.settings = { search: 'google', theme: 'system', downloadDir: '', askDownload: false, savePasswords: true, ...this.state.settings };
+    this.state.extensions ||= [];
+    for (const w of this.state.workspaces) w.bookmarks ||= [];
     this.activity = this.load('activity.json', []);
     this.hist = {};
   }
@@ -14,7 +17,7 @@ class Store {
     const a = this.newWorkspace('Personal', '#4f7a5b'), b = this.newWorkspace('Work', '#3f6c9c');
     return { workspaces: [a, b], activeWorkspace: a.id, agents: [], compact: false };
   }
-  newWorkspace(name, color) { return { id: id('ws'), name, color, tabs: [], activeTab: null }; }
+  newWorkspace(name, color) { return { id: id('ws'), name, color, tabs: [], bookmarks: [], activeTab: null }; }
   load(f, fallback) {
     const p = path.join(this.dir, f);
     try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
