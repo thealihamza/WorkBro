@@ -36,7 +36,7 @@ jobs:
       - name: Test a real update from this version to a newer one
         shell: pwsh
         run: |
-          npx electron-builder --win nsis --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-next
+          npx electron-builder --win nsis --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=dist-next"
           if ($LASTEXITCODE) { exit 1 }
           node test/update.js
           if ($LASTEXITCODE) { exit 1 }
