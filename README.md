@@ -1,0 +1,38 @@
+# WorkBro
+
+A Windows browser with many workspaces in one window. Each workspace has its own tabs, logins, history and cache, and you decide what AI agents may see and do in each one.
+
+## Install
+Download `WorkBro-Setup-x.y.z.exe` from [Releases](../../releases/latest) and open it. Nothing else is needed.
+
+The installer isn't code-signed yet, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**, only if you downloaded it from this repo.
+
+## Connect Claude
+1. Open **Agents**, type a name and press **Add agent**. Copy the settings it shows.
+2. Claude desktop app: Settings > Developer > Edit Config, paste them, and restart Claude. If the file already has an `mcpServers` section, add only the `workbro` part.
+3. Back in **Agents**, choose what it may use. New agents have no access.
+
+Keep WorkBro open while an agent uses it. The key works like a password.
+
+## Access levels
+| Level | Meaning |
+|---|---|
+| No access | The agent can't see that it exists |
+| Read only | Can read pages and history |
+| Ask me before each action | Every click, typed text and page load waits for you |
+| Can act | Acts freely, but asks before sensitive steps |
+
+Set these for the whole environment, a workspace or one tab. The most specific choice wins.
+
+Sensitive steps are recognised from English button labels (send, post, pay, delete and so on) and form submits. That is a safety net, not a guarantee, so use "Ask me before each action" for important accounts. Agents can't type into fields that a page marks as password, card or one-time code.
+
+## Shortcuts
+Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, F12 page tools
+
+## Not included yet
+Chrome extensions, saved passwords, sync, auto-update, bookmarks, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
+
+## Development
+`npm ci`, then `npm start` or `npm test`.
+
+Every push to `main` builds and tests the installer on Windows. To publish a new release, raise `version` in `package.json` and push.

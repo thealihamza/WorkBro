@@ -1,0 +1,60 @@
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const id = (p) => p + '_' + crypto.randomBytes(5).toString('hex');
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+class Store {
+  constructor(dir) {
+    this.dir = dir; fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
+    this.dirty = new Map();
+    this.state = this.load('state.json', null) || this.defaults();
+    this.activity = this.load('activity.json', []);
+    this.hist = {};
+  }
+  defaults() {
+    const a = this.newWorkspace('Personal', '#4f7a5b'), b = this.newWorkspace('Work', '#3f6c9c');
+    return { workspaces: [a, b], activeWorkspace: a.id, agents: [], compact: false };
+  }
+  newWorkspace(name, color) { return { id: id('ws'), name, color, tabs: [], activeTab: null }; }
+  load(f, fallback) {
+    const p = path.join(this.dir, f);
+    try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+    catch (e) {
+      // Keep a damaged file instead of silently overwriting it.
+      if (e.code !== 'ENOENT') { try { fs.renameSync(p, p + '.damaged-' + Date.now()); } catch {} }
+      return fallback;
+    }
+  }
+  queue(f, get) {
+    this.dirty.set(f, get);
+    if (!this.timer) this.timer = setTimeout(() => this.flush(), 400);
+  }
+  flush() {
+    clearTimeout(this.timer); this.timer = null;
+    for (const [f, get] of this.dirty) {
+      const p = path.join(this.dir, f);
+      try { fs.writeFileSync(p + '.tmp', JSON.stringify(get())); fs.renameSync(p + '.tmp', p); }
+      catch (e) { console.error('Could not save', f, e.message); }
+    }
+    this.dirty.clear();
+  }
+  save() { this.queue('state.json', () => this.state); }
+  history(ws) { return this.hist[ws] ||= this.load(`history/${ws}.json`, []); }
+  addHistory(ws, url, title) {
+    const h = this.history(ws);
+    if (h[0]?.url === url) h[0] = { url, title, time: Date.now() };
+    else h.unshift({ url, title, time: Date.now() });
+    h.length = Math.min(h.length, 5000);
+    this.queue(`history/${ws}.json`, () => h);
+  }
+  clearHistory(ws) { this.hist[ws] = []; this.queue(`history/${ws}.json`, () => []); }
+  dropHistory(ws) {
+    delete this.hist[ws]; this.dirty.delete(`history/${ws}.json`);
+    fs.rmSync(path.join(this.dir, 'history', ws + '.json'), { force: true });
+  }
+  log(entry) {
+    this.activity.unshift({ time: Date.now(), ...entry });
+    this.activity.length = Math.min(this.activity.length, 1000);
+    this.queue('activity.json', () => this.activity);
+  }
+}
+module.exports = { Store, id, sha };

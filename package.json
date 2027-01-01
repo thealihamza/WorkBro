@@ -1,0 +1,48 @@
+{
+  "name": "workbro",
+  "productName": "WorkBro",
+  "version": "0.2.0",
+  "description": "One window, many isolated workspaces, with permissioned access for AI agents",
+  "author": "thealihamza",
+  "main": "src/main.js",
+  "private": true,
+  "repository": "github:thealihamza/WorkBro",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/access.test.js && node test/e2e.js",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "build": {
+    "appId": "com.thealihamza.workbro",
+    "files": [
+      "src",
+      "ui",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "WorkBro-Setup-${version}.${ext}",
+      "createDesktopShortcut": "always"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}

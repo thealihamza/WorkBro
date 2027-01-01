@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'">
+<title>WorkBro</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<aside id="side">
+  <div class="nav">
+    <button id="back" title="Back (Alt+Left)">←</button><button id="forward" title="Forward (Alt+Right)">→</button><button id="reload" title="Reload (Ctrl+R)">↻</button>
+    <span class="grow"></span><button id="compact" title="Hide sidebar (Ctrl+B)">⇤</button>
+  </div>
+  <input id="address" placeholder="Search or enter address" spellcheck="false" aria-label="Address">
+  <div class="wsname"><input id="wsname" aria-label="Workspace name" spellcheck="false"><button id="wsdelete" title="Delete this workspace">Delete</button></div>
+  <button id="newtab" class="row"><span class="ico">+</span><span>New tab</span></button>
+  <div id="tabs" role="list"></div>
+  <div id="approvals" aria-live="assertive"></div>
+  <div class="tools"><button data-panel="agents">Agents</button><button data-panel="history">History</button><button data-panel="activity">Activity</button></div>
+  <div id="switcher"></div>
+</aside>
+<main id="main"></main>
+<script src="ui.js"></script>
+</body></html>
