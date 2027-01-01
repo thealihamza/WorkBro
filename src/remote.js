@@ -23,7 +23,12 @@ class Remote {
   set(s) { this.state = s; this.changed(); }
   async tool() {
     const file = path.join(this.dir, 'cloudflared.exe');
-    const signed = () => new Promise((ok) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$s = Get-AuthenticodeSignature -LiteralPath $env:WB_FILE; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=\"?Cloudflare, Inc\\.') { 'yes' }"], { env: { ...process.env, WB_FILE: file }, windowsHide: true }, (e, out) => ok(!e && out.trim() === 'yes')));
+    // Windows itself confirms the file is intact and signed by Cloudflare. PSModulePath is dropped because a newer PowerShell's value breaks this command.
+    const signed = () => new Promise((ok) => {
+      const env = { ...process.env, WB_FILE: file }; for (const k of Object.keys(env)) if (k.toLowerCase() === 'psmodulepath') delete env[k];
+      const script = "$s = Get-AuthenticodeSignature -LiteralPath $env:WB_FILE; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Cloudflare, Inc.') { 'yes' }";
+      execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { env, windowsHide: true }, (e, out) => ok(!e && out.trim() === 'yes'));
+    });
     if (fs.existsSync(file) && await signed()) return file;
     this.set({ step: 'downloading' }); fs.mkdirSync(this.dir, { recursive: true });
     const r = await fetch(TOOL); if (!r.ok) throw new Error(`The connection tool could not be downloaded (${r.status}).`);
@@ -41,7 +46,7 @@ class Remote {
       const server = this.server = http.createServer(handler(sha(secret), this.run, this.version)); await new Promise((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok); });
       const child = this.child = spawn(exe, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${server.address().port}`], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); let log = '', url;
       const timer = setTimeout(() => { if (this.turn === turn && this.state.step !== 'on') this.fail('Cloudflare did not answer in time. Try again.'); }, 45000);
-      child.stderr.on('data', (d) => { if (url && this.state.step === 'on') return; log = (log + d).slice(-20000); url ||= /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(log)?.[0]; if (url && /Registered tunnel connection/.test(log) && this.turn === turn) { clearTimeout(timer); this.set({ step: 'on', link: `${url}/mcp/${secret}` }); } });
+      child.stderr.on('data', (d) => { if (url && this.state.step === 'on') return; log = (log + d).slice(-20000); url ||= /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/.exec(log)?.[0]; if (url && /Registered tunnel connection/.test(log) && this.turn === turn) { clearTimeout(timer); this.set({ step: 'on', link: `${url}/mcp/${secret}` }); } });
       child.on('error', (e) => this.turn === turn && this.fail(e.message));
       child.on('exit', () => { clearTimeout(timer); if (this.turn === turn) this.fail('The web connection stopped. Turn it on again to get a new link.'); });
     } catch (e) { if (this.turn === turn) this.fail(e.message); }
