@@ -9,6 +9,8 @@ function h(tag, props = {}, ...kids) {
 }
 const ws = () => S.workspaces.find((w) => w.id === S.activeWorkspace), tab = () => ws().tabs.find((t) => t.id === ws().activeTab);
 const title = (t) => t.title || t.url.replace(/^https?:\/\/(www\.)?/, '') || 'New tab';
+const badge = (w) => w.icon?.startsWith('data:image/') ? h('img', { src: w.icon, alt: '' }) : w.icon ? h('span', { className: 'emoji' }, w.icon) : w.name.slice(0, 2);
+const letter = (t) => { try { return new URL(t.url).hostname.replace(/^www\./, '')[0].toUpperCase(); } catch { return '+'; } };
 const when = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 let finding = null; const was = {};
@@ -22,11 +24,12 @@ function draw(s) {
   if (document.activeElement !== $('#address')) $('#address').value = t?.url || '';
   if (document.activeElement !== $('#wsname')) $('#wsname').value = w.name;
   const top = $('#tabs').scrollTop;
-  $('#tabs').replaceChildren(...w.tabs.map((t) => h('div', { className: `row tab${t.id === w.activeTab ? ' on' : ''}${t.agent ? ' agent' : ''}${t.loading ? ' loading' : ''}`, role: 'listitem', onauxclick: (e) => e.button === 1 && call('closeTab', t.id) },
-    h('button', { className: 'open', title: title(t), onclick: () => { close(); call('selectTab', t.id); } }, h('span', { className: 'ico' }, t.icon ? h('img', { src: t.icon, alt: '' }) : '○'), h('span', { className: 't' }, title(t))),
+  $('#tabs').replaceChildren(...w.tabs.map((t) => h('div', { className: `row tab${t.id === w.activeTab ? ' on' : ''}${t.agent ? ' agent' : ''}${t.loading ? ' loading' : ''}`, role: 'listitem', onauxclick: (e) => e.button === 1 && call('closeTab', t.id), oncontextmenu: (e) => { e.preventDefault(); call('tabMenu', t.id); } },
+    h('button', { className: 'open', title: title(t), 'aria-label': title(t), onclick: () => { close(); call('selectTab', t.id); } }, h('span', { className: 'ico' }, t.icon ? h('img', { src: t.icon, alt: '' }) : h('span', { className: 'letter' }, letter(t))), h('span', { className: 't' }, title(t))),
     h('button', { className: 'x', title: 'Close tab', onclick: () => call('closeTab', t.id) }, '×'))));
   $('#tabs').scrollTop = top;
-  $('#switcher').replaceChildren(...S.workspaces.map((x) => { const b = h('button', { title: x.name, className: x.id === w.id ? 'on' : '', onclick: () => call('selectWorkspace', x.id) }, x.name.slice(0, 2)); b.style.setProperty('--c', x.color); return b; }),
+  $('#wsicon').replaceChildren(badge(w));
+  $('#switcher').replaceChildren(...S.workspaces.map((x) => { const b = h('button', { title: `${x.name} (right-click to change its icon)`, 'aria-label': x.name, className: x.id === w.id ? 'on' : '', onclick: () => call('selectWorkspace', x.id), oncontextmenu: (e) => { e.preventDefault(); call('workspaceMenu', x.id); } }, badge(x)); b.style.setProperty('--c', x.color); return b; }),
     h('button', { title: 'New workspace', onclick: async () => { close(); await call('createWorkspace', 'New workspace'); setTimeout(() => $('#wsname').select(), 60); } }, '+'));
   $('#star').textContent = S.bookmarked ? '★' : '☆'; $('#star').classList.toggle('on', S.bookmarked); $('#star').hidden = !t?.url;
   $('#findcount').textContent = S.find ? `${S.find.at} of ${S.find.count}` : '';
@@ -44,7 +47,7 @@ function draw(s) {
       h('button', { className: 'btn main', onclick: () => call('approve', a.id, true) }, 'Allow once'), ' ', h('button', { className: 'btn', onclick: () => call('approve', a.id, false) }, 'Deny')))); }
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
   // Redraw the main area only when what it shows has changed, so typing there isn't interrupted.
-  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
+  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'workspace' && [w.icon, w.color], panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
   if (key !== drawn) { drawn = key; main(); }
 }
 function main() {
@@ -60,6 +63,7 @@ const updateButton = (u) => u.step === 'available' ? h('button', { className: 'b
 const size = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.ceil(b / 1e3) + ' KB';
 const check = (name, on, fn) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }), name);
 const link = (text, url) => h('button', { style: 'padding:0;text-align:left', onclick: () => { close(); call('openUrl', url); } }, text);
+const EMOJI = [...new Intl.Segmenter().segment('🏠💼👤👨‍👩‍👧❤️⭐🔥🚀💡🎯📌📅📁📊📈💰🧾🛒🛍️📦🏢🏛️🏥🎓📚✏️🎨🖌️📷🎬🎙️🎧🎮🌐💬📣📧📱💻🤖⚙️🛠️🔒🧪🧵👗🍼🌱✈️⚽☕')].map((x) => x.segment);
 const NAMES = { none: 'No access', read: 'Read only', ask: 'Ask me before each action', act: 'Can act, asks for sensitive steps' };
 function picker(a, scope, target, value, inherit) {
   const s = h('select', { 'aria-label': 'Access', onchange: (e) => call('grant', a.id, scope, target, e.target.value || null) }, ...(inherit ? [h('option', { value: '' }, inherit)] : []), ...Object.entries(NAMES).map(([v, n]) => h('option', { value: v }, n)));
@@ -84,6 +88,16 @@ const panels = {
     fill('');
     return h('div', { className: 'panel' }, h('h1', {}, `History in ${ws().name}`), h('p', {}, 'Other workspaces keep their own history.'),
       h('div', { className: 'head' }, h('input', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: (e) => fill(e.target.value) }), h('button', { className: 'btn', onclick: async () => { await call('clearHistory', id); fill(''); } }, 'Clear history')), list);
+  },
+  workspace() {
+    const w = ws(), set = (o) => call('styleWorkspace', w.id, o), big = h('div', { className: 'bigicon' }, badge(w)); big.style.background = w.color;
+    const own = h('input', { placeholder: 'Or paste any emoji', 'aria-label': 'Any emoji', oninput: (e) => e.target.value && set({ icon: e.target.value }) });
+    const name = h('input', { value: w.name, 'aria-label': 'Name', onchange: (e) => call('renameWorkspace', w.id, e.target.value) });
+    return h('div', { className: 'panel' }, h('div', { className: 'wshead' }, big, h('div', {}, h('h1', {}, w.name), h('p', {}, 'Right-click a workspace button at any time to come back here.'))),
+      h('h2', { className: 'sec' }, 'Name'), h('div', { className: 'form' }, name),
+      h('h2', { className: 'sec' }, 'Icon'), h('div', { className: 'form' }, h('button', { className: 'btn main', onclick: () => call('pickWorkspaceIcon', w.id) }, 'Upload a logo or picture'), own, w.icon ? h('button', { className: 'btn', onclick: () => set({ icon: null }) }, 'Use letters instead') : null),
+      h('div', { className: 'emojis' }, ...EMOJI.map((e) => h('button', { 'aria-label': e, className: w.icon === e ? 'on' : '', onclick: () => set({ icon: e }) }, e))),
+      h('h2', { className: 'sec' }, 'Colour'), h('div', { className: 'swatches' }, ...S.colors.map((c, i) => { const b = h('button', { 'aria-label': `Colour ${i + 1}`, className: c === w.color ? 'on' : '', onclick: () => set({ color: c }) }); b.style.background = c; return b; })));
   },
   bookmarks: () => h('div', { className: 'panel' }, h('h1', {}, `Bookmarks in ${ws().name}`), h('p', {}, 'Press Ctrl+D or the star to bookmark a page. To bring yours over, export them from Edge as an HTML file.'),
     h('div', { className: 'head' }, h('button', { className: 'btn', onclick: () => call('importBookmarks') }, 'Import from file')),
@@ -134,6 +148,7 @@ $('#findtext').oninput = (e) => { call('find', e.target.value); };
 $('#findtext').addEventListener('keydown', (e) => { if (e.key === 'Enter') call('find', e.target.value, e.shiftKey); if (e.key === 'Escape') closeFind(); });
 $('#findnext').onclick = () => call('find', $('#findtext').value); $('#findprev').onclick = () => call('find', $('#findtext').value, true); $('#findclose').onclick = closeFind;
 wb.onOpenPanel(open); wb.onOpenFind(openFind);
+$('#wsicon').onclick = () => open('workspace');
 $('#newtab').onclick = () => { close(); call('newTab'); };
 $('#wsdelete').onclick = () => call('deleteWorkspace', S.activeWorkspace);
 $('#wsname').onchange = (e) => call('renameWorkspace', S.activeWorkspace, e.target.value);

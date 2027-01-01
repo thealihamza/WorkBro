@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme, nativeImage } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Store, id, sha } = require('./store');
 const { createApi } = require('./server');
@@ -10,7 +10,7 @@ const { Extensions, storeId } = require('./extensions');
 
 const PORT = Number(process.env.WORKBRO_PORT || 47821);
 const SIDEBAR = 268, RAIL = 50, GAP = 8;
-const COLORS = ['#4f7a5b', '#3f6c9c', '#a8623a', '#7a5a96', '#a24b5e', '#3d7f83', '#8a7432'];
+const COLORS = ['#4f7a5b', '#3f6c9c', '#a8623a', '#7a5a96', '#a24b5e', '#3d7f83', '#8a7432', '#b5533c', '#5661a8', '#5f6b66'];
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
@@ -40,7 +40,7 @@ function snapshot() {
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
     workspaces: S().workspaces.map((w) => ({ ...w, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
-    activeWorkspace: S().activeWorkspace, compact: S().compact && !approvals.size, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
+    colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact && !approvals.size, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: store.activity.slice(0, 200),
     ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(), update: updater.state,
     approvals: [...approvals.values()].map(({ id, agent, what }) => ({ id, agent, what })), serverError, port: PORT
@@ -136,16 +136,22 @@ const browser = {
 };
 
 // ---------- Tabs ----------
+const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
+// Small icons are remembered, so saved tabs show them before they load.
+const saveIcons = () => store.queue('icons.json', () => Object.fromEntries([...icons].filter(([, d]) => d.length < 60000)));
+const setIcon = (tid, d) => { if (!findTab(tid).t) return; icons.set(tid, d); saveIcons(); };
+const dropIcon = (tid) => { if (icons.delete(tid)) saveIcons(); };
 function ensureView(tid) {
   if (views.has(tid)) return views.get(tid);
   const { w } = findTab(tid), sess = sessionFor(w.id);
   const v = new WebContentsView({ webPreferences: { session: sess, preload: path.join(__dirname, 'tab-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const wc = v.webContents; views.set(tid, v); extensions.host(w.id)?.addTab(wc, win);
   v.setVisible(false); v.setBorderRadius(10); win.contentView.addChildView(v); v.setBounds(area());
+  let iconHost = host(findTab(tid).t.url); // keep the icon while staying on the same site, so it doesn't flicker
   const upd = (o) => { const { t } = findTab(tid); if (t) { Object.assign(t, o); changed(); } };
   const visited = () => { const u = wc.getURL(); if (loadable(u) && !safeUrl(u)) return upd({ url: u }); if (!safeUrl(u)) return; upd({ url: u }); store.addHistory(w.id, u, wc.getTitle()); };
   wc.on('found-in-page', (e, r) => { if (find?.tab === tid && r.finalUpdate) { find.at = r.activeMatchOrdinal; find.count = r.matches; changed(false); } });
-  wc.on('did-navigate', () => { loginForms.delete(tid); if (find?.tab === tid) find = null; icons.delete(tid); if (safeUrl(wc.getURL()) && errors.delete(tid)) show(); visited(); });
+  wc.on('did-navigate', () => { loginForms.delete(tid); if (find?.tab === tid) find = null; if (host(wc.getURL()) !== iconHost) { iconHost = host(wc.getURL()); dropIcon(tid); } if (safeUrl(wc.getURL()) && errors.delete(tid)) show(); visited(); });
   wc.on('did-navigate-in-page', (e, u, main) => main && visited());
   wc.on('page-title-updated', (e, title) => { upd({ title }); const h = store.history(w.id)[0]; if (h?.url === wc.getURL()) h.title = title; });
   wc.on('did-start-loading', () => { loading.add(tid); changed(false); });
@@ -155,8 +161,8 @@ function ensureView(tid) {
   wc.on('page-favicon-updated', async (e, list) => {
     try { // fetched with the workspace's own session, so sites can't link workspaces through it
       const u = list.find((u) => /^(https?|data):/.test(u)); if (!u) return;
-      if (u.startsWith('data:')) { if (u.length < 2e5) icons.set(tid, u); }
-      else { const r = await sess.fetch(u), type = r.headers.get('content-type') || '', b = Buffer.from(await r.arrayBuffer()); if (r.ok && type.startsWith('image/') && b.length < 2e5) icons.set(tid, `data:${type.split(';')[0]};base64,${b.toString('base64')}`); }
+      if (u.startsWith('data:')) { if (u.length < 2e5) setIcon(tid, u); }
+      else { const r = await sess.fetch(u), type = r.headers.get('content-type') || '', b = Buffer.from(await r.arrayBuffer()); if (r.ok && type.startsWith('image/') && b.length < 2e5) setIcon(tid, `data:${type.split(';')[0]};base64,${b.toString('base64')}`); }
       changed(false);
     } catch {}
   });
@@ -184,7 +190,7 @@ function popups(wc, wid) {
   wc.on('did-create-window', (child) => popups(child.webContents, wid));
 }
 function dropView(tid) {
-  const v = views.get(tid); views.delete(tid); loginForms.delete(tid); icons.delete(tid); errors.delete(tid); loading.delete(tid);
+  const v = views.get(tid); views.delete(tid); loginForms.delete(tid); dropIcon(tid); errors.delete(tid); loading.delete(tid);
   if (v) { win.contentView.removeChildView(v); v.webContents.close(); }
 }
 function area() {
@@ -229,6 +235,22 @@ const commands = {
   selectWorkspace: selectWs,
   createWorkspace: (name) => { const w = browser.createWorkspace(String(name || 'New workspace').slice(0, 60)); selectWs(w.id); },
   renameWorkspace: (wid, name) => browser.renameWorkspace(wid, String(name).slice(0, 60)),
+  // An emoji, or null to go back to the letters. Pictures only come in through the file picker below.
+  styleWorkspace: (wid, { icon, color } = {}) => {
+    const w = wsOf(wid); if (!w) return;
+    if (COLORS.includes(color)) w.color = color;
+    if (icon === null) delete w.icon; else if (typeof icon === 'string' && icon.trim()) w.icon = [...new Intl.Segmenter().segment(icon.trim())][0].segment.slice(0, 30);
+    changed();
+  },
+  pickWorkspaceIcon: async (wid) => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a picture or logo', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'ico'] }] }), w = wsOf(wid); if (r.canceled || !w) return;
+    const img = nativeImage.createFromPath(r.filePaths[0]); if (img.isEmpty()) return notice('That picture could not be opened. Use a PNG, JPG or ICO file.');
+    const { width, height } = img.getSize(); w.icon = img.resize({ ...(width > height ? { width: 72 } : { height: 72 }), quality: 'best' }).toDataURL(); changed();
+  },
+  workspaceMenu: (wid) => {
+    const w = wsOf(wid); if (!w) return;
+    Menu.buildFromTemplate([{ label: w.name, enabled: false }, { type: 'separator' }, { label: 'Change name, icon or colour…', click: () => { selectWs(wid); openPanel('workspace'); } }, { label: 'Delete workspace…', enabled: S().workspaces.length > 1, click: () => commands.deleteWorkspace(wid) }]).popup({ window: win });
+  },
   deleteWorkspace: async (wid) => {
     const r = await dialog.showMessageBox(win, { type: 'warning', message: `Delete "${wsOf(wid)?.name}"?`, detail: 'Its tabs, logins, cache and history will be permanently removed.', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1 });
     if (r.response === 0) await browser.deleteWorkspace(wid).catch((e) => dialog.showMessageBox(win, { message: e.message }));
@@ -236,6 +258,11 @@ const commands = {
   newTab: () => { browser.openTab(S().activeWorkspace); win.webContents.focus(); win.webContents.send('focus-start'); },
   selectTab: (tid) => { const { w } = findTab(tid); if (w) { w.activeTab = tid; show(); changed(); } },
   closeTab: (tid) => browser.closeTab(tid),
+  tabMenu: (tid) => {
+    const { w, t } = findTab(tid); if (!t) return;
+    Menu.buildFromTemplate([{ label: t.title || t.url || 'New tab', enabled: false }, { type: 'separator' }, { label: 'Reload', enabled: !!t.url, click: () => { commands.selectTab(tid); commands.reload(); } }, { label: 'Duplicate', enabled: safeUrl(t.url), click: () => browser.openTab(w.id, t.url) },
+      { type: 'separator' }, { label: 'Close tab', click: () => browser.closeTab(tid) }, { label: 'Close other tabs', enabled: w.tabs.length > 1, click: () => { for (const x of w.tabs.filter((x) => x.id !== tid)) browser.closeTab(x.id); } }]).popup({ window: win });
+  },
   go: (text) => { if (!String(text).trim()) return; const { w, t } = current(), u = toUrl(String(text)); if (t) browser.navigate(t.id, u); else browser.openTab(w.id, u); views.get(current().t.id)?.webContents.focus(); },
   back: () => { const { t } = current(); if (t) browser.back(t.id); },
   forward: () => { const { t } = current(), h = t && views.get(t.id)?.webContents.navigationHistory; if (h?.canGoForward()) h.goForward(); },
@@ -323,7 +350,7 @@ function template() {
     P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
     P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('open-find'); }),
     { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
-    P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
+    P('This workspace', 'workspace'), P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
 function shortcuts() {
@@ -338,6 +365,7 @@ function shortcuts() {
 
 app.whenReady().then(async () => {
   store = new Store(path.join(app.getPath('userData'), 'workspace-data'));
+  for (const [tid, d] of Object.entries(store.load('icons.json', {}))) if (findTab(tid).t) icons.set(tid, d);
   nativeTheme.themeSource = S().settings.theme;
   const agentActive = (wc) => [...views].some(([tid, v]) => v.webContents === wc && Date.now() - (agentSeen.get(tid) || 0) < 8000);
   passwords = new Passwords(store); downloads = new Downloads(store, { changed: () => changed(false), notice, agentActive });

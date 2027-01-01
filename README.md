@@ -31,6 +31,9 @@ Sensitive steps are recognised from English button labels (send, post, pay, dele
 
 Agents can list, open and close tabs, read pages, take screenshots, scroll, click and type. They can't see saved passwords or open extension pages.
 
+## Workspaces
+Right-click a workspace button to change its name, icon or colour. The icon can be an emoji, or a logo from a PNG, JPG or ICO file. When the sidebar is hidden, a slim strip still shows every open tab by its icon; right-click a tab for more options.
+
 ## Browser features
 Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, print, screenshot, find on page and settings. Bookmarks, history, passwords and logins belong to one workspace; an extension can be switched on for the workspaces you choose.
 
