@@ -135,6 +135,6 @@ function createApi({ store, browser, askUser, changed }) {
     });
     return new Promise((ok, no) => { server.once('error', no); server.listen(port, '127.0.0.1', () => ok(server)); });
   }
-  return { start };
+  return { start, run };
 }
 module.exports = { createApi };

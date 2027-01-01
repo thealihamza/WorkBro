@@ -64,7 +64,7 @@ class Extensions {
     for (const ws of x.on) this.sessionFor(ws).extensions.removeExtension(xid);
     this.store.state.extensions = this.all.filter((y) => y !== x); if (x.source === 'store') fs.rmSync(path.join(this.dir, xid), { recursive: true, force: true }); this.changed();
   }
-  press(xid, ws, wc, rect) { this.host(ws)?.api.browserAction.activate({ type: 'frame' }, { eventType: 'click', extensionId: xid, tabId: wc.id, anchorRect: rect, alignment: 'right' }); }
+  press(xid, ws, wc, rect) { this.host(ws)?.api.browserAction.activate({ type: 'frame' }, { eventType: 'click', extensionId: xid, tabId: wc.id, anchorRect: rect, alignment: 'left' }); }
   optionsUrl(xid) { const x = this.all.find((x) => x.id === xid); if (!x) return; const m = this.manifest(x.path), p = m.options_ui?.page || m.options_page; return p && `chrome-extension://${xid}/${p.replace(/^\//, '')}`; }
 }
 module.exports = { Extensions, storeId };

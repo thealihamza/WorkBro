@@ -13,3 +13,7 @@ assert.equal(clickKind({ tag: 'button', label: '' }), 'sensitive');
 assert.equal(clickKind({ tag: 'button', label: 'Next page' }), 'act');
 assert(!safeUrl('file:///c:/x') && !safeUrl('javascript:1') && safeUrl('https://a.com'));
 console.log('access rules: ok');
+// Old emoji icons become outline icons.
+const fs = require('fs'), path = require('path'), dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'wbs-'));
+fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ workspaces: [{ id: 'a', icon: '🏠', tabs: [] }, { id: 'b', icon: '🦄', tabs: [] }, { id: 'c', icon: 'data:image/png;base64,x', tabs: [] }], agents: [] }));
+const w = new (require('../src/store').Store)(dir).state.workspaces; assert.deepEqual(w.map((x) => x.icon), ['icon:house', undefined, 'data:image/png;base64,x']); fs.rmSync(dir, { recursive: true }); console.log('icon migration: ok');

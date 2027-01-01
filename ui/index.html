@@ -4,22 +4,28 @@
 <title>WorkBro</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <aside id="side">
-  <div class="nav">
-    <button id="back" title="Back (Alt+Left)">←</button><button id="forward" title="Forward (Alt+Right)">→</button><button id="reload" title="Reload (Ctrl+R)">↻</button>
-    <span class="grow"></span><button id="menu" title="Menu" aria-label="Menu">⋯</button><button id="compact" title="Hide sidebar (Ctrl+B)">⇤</button>
-  </div>
-  <div class="addr"><input id="address" placeholder="Search or enter address" spellcheck="false" aria-label="Address"><button id="star" title="Bookmark this page (Ctrl+D)">☆</button></div>
-  <div id="find" hidden><input id="findtext" placeholder="Find on page" aria-label="Find on page"><span id="findcount"></span><button id="findprev" title="Previous">↑</button><button id="findnext" title="Next">↓</button><button id="findclose" title="Close">×</button></div>
-  <div id="exts"></div>
-  <div id="cards"></div>
   <div class="wsname"><button id="wsicon" title="Change name, icon or colour" aria-label="Change workspace icon"></button><input id="wsname" aria-label="Workspace name" spellcheck="false"><button id="wsdelete" title="Delete this workspace">Delete</button></div>
-  <button id="newtab" class="row"><span class="ico">+</span><span>New tab</span></button>
+  <button id="newtab" class="row" title="New tab (Ctrl+T)"><span class="ico" data-icon="plus"></span><span>New tab</span></button>
   <div id="tabs" role="list"></div>
-  <div id="approvals" aria-live="assertive"></div>
-  <div id="note" aria-live="polite"></div>
+  <div id="sidenote"><div id="note" aria-live="polite"></div></div>
   <div class="tools"><button data-panel="agents">Agents</button><button data-panel="history">History</button><button data-panel="activity">Activity</button></div>
   <div id="switcher"></div>
 </aside>
-<main id="main"></main>
-<script src="ui.js"></script>
+<div id="right">
+  <header id="top">
+    <div class="bar">
+      <button id="compact" data-icon="panel-left"></button><button id="back" title="Back (Alt+Left)" data-icon="arrow-left"></button><button id="forward" title="Forward (Alt+Right)" data-icon="arrow-right"></button><button id="reload" title="Reload (Ctrl+R)" data-icon="rotate-cw"></button>
+      <div class="addr"><input id="address" placeholder="Search or enter address" spellcheck="false" aria-label="Address"><button id="star" title="Bookmark this page (Ctrl+D)" data-icon="star"></button></div>
+      <div id="find" hidden><input id="findtext" placeholder="Find on page" aria-label="Find on page"><span id="findcount"></span><button id="findprev" title="Previous" data-icon="chevron-up"></button><button id="findnext" title="Next" data-icon="chevron-down"></button><button id="findclose" title="Close" data-icon="x"></button></div>
+      <div id="exts"></div>
+      <button id="assistant" title="Claude panel (Ctrl+Shift+L)"><span data-icon="sparkles"></span><span>Claude</span></button>
+      <button id="menu" title="Menu" aria-label="Menu" data-icon="ellipsis-vertical"></button>
+    </div>
+    <div id="approvals" aria-live="assertive"></div>
+    <div id="cards"></div>
+    <div id="topnote"></div>
+  </header>
+  <main id="main"></main>
+</div>
+<script src="icons.js"></script><script src="ui.js"></script>
 </body></html>

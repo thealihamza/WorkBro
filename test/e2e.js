@@ -25,7 +25,7 @@ const root = path.join(__dirname, '..'), PORT = '47999', step = (s) => console.l
   // Typed like a person, because calling the app's functions directly once hid a bug that blocked typing.
   await sleep(500); await ui.keyboard.type('hello'); assert.equal(await ui.inputValue('.start input'), 'hello'); step('start box is focused and accepts typing');
   await ui.click('#wsname'); await ui.keyboard.press('End'); await ui.keyboard.type(' two'); await ui.keyboard.press('Enter'); await sleep(200); assert.equal((await state()).workspaces[0].name, 'Personal two'); step('workspace can be renamed by typing');
-  await ui.click('#compact'); await sleep(200); assert((await state()).compact && !(await ui.isVisible('#address'))); if (process.env.SHOTS) await shot('sidebar-hidden');
+  await ui.click('#compact'); await sleep(200); assert((await state()).compact && !(await ui.isVisible('.tools')) && await ui.isVisible('#address')); if (process.env.SHOTS) await shot('sidebar-hidden');
   await ui.click('#compact'); await sleep(200); assert(!(await state()).compact && await ui.isVisible('#tabs')); step('sidebar hides and comes back with the same button');
   await ui.click('.start input'); await ui.keyboard.press('ControlOrMeta+a'); await ui.keyboard.type('127.0.0.1:9'); await ui.keyboard.press('Enter'); await ui.waitForSelector('text=This page didn\'t open'); step('a page that fails to load says so');
   await ui.click('#address'); await ui.keyboard.type(base + '/'); await ui.keyboard.press('Enter'); await sleep(900); assert.equal((await state()).workspaces[0].tabs[0].title, 'Site /'); step('address bar opens a typed address');
@@ -34,6 +34,11 @@ const root = path.join(__dirname, '..'), PORT = '47999', step = (s) => console.l
   s = await state(); const tA = s.workspaces[0].tabs[0].id, tB = s.workspaces[1].tabs[0].id;
   assert.equal(await views(), 1); step('two workspaces share one window');
 
+  const layout = () => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; return { size: w.getContentSize(), views: w.contentView.children.filter((v) => v.getVisible()).map((v) => v.getBounds()) }; });
+  let L = await layout(); const bar = await ui.locator('#top').boundingBox(); assert(L.views.at(-1).y >= Math.floor(bar.y + bar.height) && bar.height < 60, JSON.stringify([L, bar])); step('the address bar sits above the page');
+  const wide = L.views.at(-1).width; await ui.click('#assistant'); await sleep(500); L = await layout(); const [pg, side] = L.views.sort((a, b) => a.x - b.x).slice(-2); assert(pg.width < wide && side.x >= pg.x + pg.width && side.x + side.width <= L.size[0], JSON.stringify(L)); if (process.env.SHOTS) { await sleep(4000); await shot('claude-panel'); }
+  if (process.env.WEB_STORE) console.log('info Claude panel shows: ' + await app.evaluate(async ({ webContents }) => { const w = webContents.getAllWebContents().find((w) => /claude\.ai/.test(w.getURL())); return w ? w.getURL() + ' | ' + w.getTitle() + ' | ' + (await w.executeJavaScript('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 200) : 'nothing'; }));
+  await ui.click('#assistant'); await sleep(300); assert.equal((await layout()).views.at(-1).width, wide); step('the Claude panel opens beside the page and closes again');
   const cfg = (await ui$('addAgent', 'Claude')).mcpServers.workbro;
   const mcp = new Client({ name: 't', version: '1' }); await mcp.connect(new StdioClientTransport({ command: cfg.command, args: cfg.args, env: { ...process.env, ...cfg.env } }));
   const tool = async (name, a = {}) => { const r = await mcp.callTool({ name, arguments: a }); return { bad: !!r.isError, t: r.content[0].text, j: r.isError ? null : JSON.parse(r.content[0].text) }; };
@@ -56,6 +61,13 @@ const root = path.join(__dirname, '..'), PORT = '47999', step = (s) => console.l
   p = await tool('read_page', { tab_id: tB }); await tool('click', { tab_id: tB, ref: el(p, 'Blank') }); await sleep(500); assert.equal((await state()).workspaces[1].tabs.length, 2); assert.equal(await views(), 1); step('new-window links open as tabs in the same workspace');
   r = await mcp.callTool({ name: 'screenshot', arguments: { tab_id: tA } }); assert(r.content[0].type === 'image' && r.content[0].data.length > 2000, JSON.stringify(r).slice(0, 200)); step('agent can see a background tab'); assert(!(await tool('scroll', { tab_id: tB })).bad);
 
+  if (process.env.WEB_STORE && process.platform === 'win32') { // a real link through Cloudflare, used the way Claude's website would
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); }); ui$('remote', true); for (let i = 0; i < 120 && !['on', 'error'].includes((await state()).remote.step); i++) await sleep(1000);
+    const rem = (await state()).remote; assert.equal(rem.step, 'on', JSON.stringify(rem)); const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js'); let web, err;
+    for (let i = 0; i < 20 && !web; i++) { await sleep(3000); const c = new Client({ name: 'web', version: '1' }); try { await c.connect(new StreamableHTTPClientTransport(new URL(rem.link))); web = c; } catch (e) { err = e; } } assert(web, 'no connection: ' + err);
+    const wl = async () => JSON.parse((await web.callTool({ name: 'list_workspaces', arguments: {} })).content[0].text); assert.deepEqual(await wl(), []); await ui$('grant', (await state()).agents.find((a) => a.web).id, 'workspaces', A, 'read'); assert.equal((await wl()).length, 1);
+    assert.equal((await fetch(new URL('/mcp/' + 'x'.repeat(43), rem.link), { method: 'POST', body: '{}' })).status, 404); await ui$('remote', false); await sleep(1500); assert((await web.callTool({ name: 'list_workspaces', arguments: {} }).then(() => false, () => true))); step('the web connection works over the internet, obeys access levels, and stops when turned off');
+  }
   // ---- browser features ----
   const evalTab = (url, code) => app.evaluate(async ({ webContents }, [url, code]) => webContents.getAllWebContents().find((w) => w.getURL().startsWith(url)).executeJavaScript(code, true), [url, code]);
   const dialogs = (response) => app.evaluate(({ dialog }, response) => { dialog.showMessageBox = async () => ({ response }); }, response);
@@ -72,9 +84,9 @@ const root = path.join(__dirname, '..'), PORT = '47999', step = (s) => console.l
   await ui$('openUrl', base + '/icon'); await until(async () => (await state()).workspaces[1].tabs.at(-1).icon, 'favicon'); const many = (await state()).workspaces[1].tabs.length; await ui$('compact'); await sleep(300);
   assert.equal(await ui.locator('#tabs .open:visible').count(), many); assert(await ui.isVisible('#tabs .on img') && await ui.isVisible('#tabs .letter') && !(await ui.isVisible('#tabs .t'))); if (process.env.SHOTS) await shot('strip');
   await ui.click('#tabs .open >> nth=0'); await sleep(300); s = (await state()).workspaces[1]; assert.equal(s.activeTab, s.tabs[0].id); await ui$('compact'); step('the hidden sidebar shows a button with an icon for every tab');
-  await ui.click('#wsicon'); await ui.waitForSelector('.emojis'); await ui.click('.emojis button >> nth=1'); await ui.click('.swatches button >> nth=4'); await sleep(200); s = await state(); assert(s.workspaces[1].icon === '💼' && s.workspaces[1].color === s.colors[4]);
-  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, path.join(root, 'build', 'icon.png')); await ui$('pickWorkspaceIcon', A); await until(async () => (await state()).workspaces[0].icon?.startsWith('data:image/png'), 'logo'); assert(await ui.isVisible('#switcher img') && await ui.isVisible('#switcher .emoji')); if (process.env.SHOTS) await shot('workspace-icon');
-  await ui.keyboard.press('Escape'); step('workspaces can have an emoji or a logo, and a colour');
+  await ui.click('#wsicon'); await ui.waitForSelector('.icons'); await ui.fill('input[aria-label="Find an icon"]', 'brief'); await ui.click('.icons button'); await ui.click('.swatches button >> nth=4'); await sleep(200); s = await state(); assert(s.workspaces[1].icon === 'icon:briefcase' && s.workspaces[1].color === s.colors[4]);
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, path.join(root, 'build', 'icon.png')); await ui$('pickWorkspaceIcon', A); await until(async () => (await state()).workspaces[0].icon?.startsWith('data:image/png'), 'logo'); assert(await ui.isVisible('#switcher img') && await ui.isVisible('#switcher .on svg')); if (process.env.SHOTS) await shot('workspace-icon');
+  await ui.keyboard.press('Escape'); step('workspaces can have an outline icon or a logo, and a colour');
   // A made-up Edge profile, and a stand-in for the Chrome Web Store
   const local = path.join(dir, 'local'), prof = path.join(local, 'Microsoft', 'Edge', 'User Data', 'Profile 1'); fs.mkdirSync(prof, { recursive: true });
   fs.writeFileSync(path.join(prof, '..', 'Local State'), JSON.stringify({ profile: { info_cache: { 'Profile 1': { name: 'Client X', user_name: 'x@y.com' } } } }));

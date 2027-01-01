@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: node test/access.test.js
       - run: node test/crx.test.js
+      - run: node test/remote.test.js
       - name: Build the installer
         run: npm run dist
       - name: Install it and test the installed app

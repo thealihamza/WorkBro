@@ -6,6 +6,7 @@ const { LEVELS, safeUrl } = require('./access');
 const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
 const importer = require('./importer');
+const { Remote } = require('./remote');
 const { Updater } = require('./updater');
 const { Extensions, storeId } = require('./extensions');
 
@@ -18,7 +19,7 @@ app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
 
 const SEARCH = { google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=', duckduckgo: 'https://duckduckgo.com/?q=', brave: 'https://search.brave.com/search?q=', ecosia: 'https://www.ecosia.org/search?q=' };
 
-let passwords, downloads, extensions, updater, find = null, note = null;
+let passwords, downloads, extensions, updater, remote, api, topHeight = 52, assistant = null, find = null, note = null;
 const loginForms = new Set();
 let win, store, panel = false, serverError = null;
 const views = new Map();      // tabId -> WebContentsView
@@ -41,7 +42,7 @@ function snapshot() {
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
     workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
-    colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact && !approvals.size, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
+    colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact, assistant: S().assistant ? assistantWidth() : 0, remote: remote.state, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: store.activity.slice(0, 200),
     ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(), update: updater.state,
     approvals: [...approvals.values()].map(({ id, agent, what }) => ({ id, agent, what })), serverError, port: PORT
@@ -186,7 +187,7 @@ function popups(wc, wid) {
   wc.setWindowOpenHandler(({ url, disposition }) => {
     if (disposition === 'new-window' && (safeUrl(url) || url === 'about:blank' || url === ''))
       return { action: 'allow', overrideBrowserWindowOptions: { parent: win, autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
-    if (safeUrl(url) && wsOf(wid)) browser.openTab(wid, url, { focus: disposition !== 'background-tab' });
+    const to = wid ?? S().activeWorkspace; if (safeUrl(url) && wsOf(to)) browser.openTab(to, url, { focus: disposition !== 'background-tab' });
     return { action: 'deny' };
   });
   wc.on('did-create-window', (child) => popups(child.webContents, wid));
@@ -207,9 +208,23 @@ function dropView(tid) {
   const v = views.get(tid); views.delete(tid); loginForms.delete(tid); dropIcon(tid); errors.delete(tid); loading.delete(tid);
   if (v) { win.contentView.removeChildView(v); v.webContents.close(); }
 }
+const sideWidth = () => (S().compact ? RAIL : SIDEBAR);
+const assistantWidth = () => Math.round(Math.min(440, (win.getContentSize()[0] - sideWidth()) * 0.45));
 function area() {
-  const [w, h] = win.getContentSize(), x = S().compact && !approvals.size ? RAIL : SIDEBAR;
-  return { x, y: GAP, width: Math.max(100, w - x - GAP), height: Math.max(100, h - GAP * 2) };
+  const [w, h] = win.getContentSize(), x = sideWidth(), right = S().assistant ? assistantWidth() + GAP : 0;
+  return { x, y: topHeight, width: Math.max(100, w - x - GAP - right), height: Math.max(100, h - topHeight - GAP) };
+}
+// Claude's website beside the page, with one sign-in shared by all workspaces. Agents can't see or control it.
+function showAssistant() {
+  if (!S().assistant) { assistant?.setVisible(false); return; }
+  if (!assistant) {
+    assistant = new WebContentsView({ webPreferences: { session: sessionFor('assistant'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const wc = assistant.webContents; assistant.setBorderRadius(10); win.contentView.addChildView(assistant); popups(wc, null);
+    wc.on('will-navigate', (d) => { if (!safeUrl(d.url)) d.preventDefault(); });
+    wc.on('context-menu', (e, p) => Menu.buildFromTemplate([...(p.isEditable ? [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }] : [{ role: 'copy', enabled: !!p.selectionText }]), { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]).popup());
+    wc.loadURL('https://claude.ai/new').catch(() => {});
+  }
+  const a = area(); assistant.setBounds({ x: a.x + a.width + GAP, y: a.y, width: assistantWidth(), height: a.height }); assistant.setVisible(true);
 }
 // Web pages, plus pages that belong to an installed extension (such as its options).
 const loadable = (u) => safeUrl(u) || /^chrome-extension:\/\/[a-p]{32}\//.test(u || '');
@@ -219,6 +234,7 @@ function show() {
   if (t?.url && !views.has(t.id)) ensureView(t.id).webContents.loadURL(t.url).catch(() => {}); // saved tabs load when first opened
   if (t && views.has(t.id) && shownTab !== t.id) { shownTab = t.id; extensions.host(current().w.id)?.selectTab(views.get(t.id).webContents); }
   for (const [tid, v] of views) { const on = tid === t?.id && !panel && !!t.url && !errors.has(tid); v.setBounds(area()); v.setVisible(on); }
+  showAssistant();
 }
 function toUrl(text) {
   text = text.trim();
@@ -232,13 +248,13 @@ function toUrl(text) {
 function askUser(agent, what) {
   return new Promise((resolve) => {
     const a = { id: id('ok'), agent: agent.name, what, done: (v) => { clearTimeout(timer); if (approvals.delete(a.id)) { resolve(v); show(); changed(false); } } };
-    const timer = setTimeout(() => a.done(false), 120000);
+    const timer = setTimeout(() => a.done(false), agent.web ? 75000 : 120000);
     approvals.set(a.id, a); show(); changed(false); win.flashFrame(true);
   });
 }
 
 // ---------- Commands from the sidebar ----------
-const focusAddress = () => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('focus-address'); };
+const focusAddress = () => { win.webContents.focus(); win.webContents.send('focus-address'); };
 const toggleCompact = () => { S().compact = !S().compact; show(); changed(); };
 const selectWs = (wid) => { if (wsOf(wid)) { S().activeWorkspace = wid; show(); changed(); } };
 const newKey = (a) => { const k = 'wb_' + crypto.randomBytes(24).toString('hex'); a.keyHash = sha(k); return k; };
@@ -249,11 +265,11 @@ const commands = {
   selectWorkspace: selectWs,
   createWorkspace: (name) => { const w = browser.createWorkspace(String(name || 'New workspace').slice(0, 60)); selectWs(w.id); },
   renameWorkspace: (wid, name) => browser.renameWorkspace(wid, String(name).slice(0, 60)),
-  // An emoji, or null to go back to the letters. Pictures only come in through the file picker below.
+  // An outline icon, or null to go back to the letters. Pictures only come in through the file picker below.
   styleWorkspace: (wid, { icon, color } = {}) => {
     const w = wsOf(wid); if (!w) return;
     if (COLORS.includes(color)) w.color = color;
-    if (icon === null) delete w.icon; else if (typeof icon === 'string' && icon.trim()) w.icon = [...new Intl.Segmenter().segment(icon.trim())][0].segment.slice(0, 30);
+    if (icon === null) delete w.icon; else if (/^icon:[a-z0-9-]{1,40}$/.test(icon || '')) w.icon = icon;
     changed();
   },
   pickWorkspaceIcon: async (wid) => {
@@ -282,6 +298,15 @@ const commands = {
   forward: () => { const { t } = current(), h = t && views.get(t.id)?.webContents.navigationHistory; if (h?.canGoForward()) h.goForward(); },
   reload: () => { const { t } = current(); if (!t?.url) return; if (errors.has(t.id)) browser.navigate(t.id, t.url); else views.get(t.id)?.webContents.reload(); },
   compact: toggleCompact,
+  top: (h) => { h = Math.round(h); if (h >= 40 && h <= 600 && h !== topHeight) { topHeight = h; show(); } },
+  assistant: (page) => { const go = page === 'connectors'; S().assistant = go || !S().assistant; show(); if (go) assistant.webContents.loadURL('https://claude.ai/customize/connectors').catch(() => {}); changed(); },
+  remote: async (on) => {
+    if (!on) return remote.stop();
+    const r = await dialog.showMessageBox(win, { type: 'question', message: 'Turn on the web connection?', buttons: ['Turn on', 'Cancel'], defaultId: 1, cancelId: 1,
+      detail: 'WorkBro will download a small connection tool from Cloudflare and create a secret web link to this computer. Anyone who has the link gets the access you give "Claude on the web", so paste it only into your own Claude account.\n\nThe link stops working when you turn this off or close WorkBro. You get a new one each time.' });
+    if (r.response) return; if (!S().agents.some((a) => a.web)) S().agents.unshift({ id: id('agent'), name: 'Claude on the web', web: true, keyHash: sha(crypto.randomBytes(32).toString('hex')), grants: { environment: 'none', workspaces: {}, tabs: {} } });
+    await remote.start(); changed();
+  },
   update: (action) => ({ check: () => updater.check(), download: () => updater.download(), install: () => updater.install() })[action]?.(),
   menu: () => { Menu.buildFromTemplate(template()).popup({ window: win }); },
   bookmark: () => { const { w, t } = current(); if (!t || !safeUrl(t.url)) return; const i = w.bookmarks.findIndex((b) => b.url === t.url); if (i < 0) w.bookmarks.push({ url: t.url, title: t.title || t.url }); else w.bookmarks.splice(i, 1); changed(); },
@@ -339,8 +364,8 @@ const commands = {
   history: (wid, q = '') => store.history(wid).filter((h) => (h.url + h.title).toLowerCase().includes(String(q).toLowerCase())).slice(0, 300),
   clearHistory: (wid) => store.clearHistory(wid),
   addAgent: (name) => { const a = { id: id('agent'), name: String(name || 'Claude').slice(0, 40), grants: { environment: 'none', workspaces: {}, tabs: {} } }; const k = newKey(a); S().agents.push(a); changed(); return config(a, k); },
-  rekeyAgent: (aid) => { const a = S().agents.find((a) => a.id === aid); if (!a) return; const k = newKey(a); changed(); return config(a, k); },
-  removeAgent: (aid) => { S().agents = S().agents.filter((a) => a.id !== aid); changed(); },
+  rekeyAgent: (aid) => { const a = S().agents.find((a) => a.id === aid); if (!a || a.web) return; const k = newKey(a); changed(); return config(a, k); },
+  removeAgent: (aid) => { if (S().agents.find((a) => a.id === aid)?.web) remote.stop(); S().agents = S().agents.filter((a) => a.id !== aid); changed(); },
   grant: (aid, scope, target, level) => {
     const a = S().agents.find((a) => a.id === aid); if (!a || (level && !LEVELS.includes(level))) return;
     if (scope === 'environment') a.grants.environment = level || 'none';
@@ -359,7 +384,7 @@ async function screenshot() {
   const img = await wc.capturePage(), file = downloads.free(`Screenshot ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`);
   await fs.promises.writeFile(file, img.toPNG()); clipboard.writeImage(img); notice(`Screenshot copied, and saved as ${path.basename(file)}`);
 }
-const openPanel = (name) => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('open-panel', name); };
+const openPanel = (name) => { win.webContents.focus(); win.webContents.send('open-panel', name); };
 // The same list makes the menu button and the keyboard shortcuts.
 function template() {
   const wc = () => { const { t } = current(); return t && views.get(t.id)?.webContents; };
@@ -371,9 +396,9 @@ function template() {
     { label: `Zoom (${pageExtras(current().t).zoom}%)`, submenu: [I('Zoom in', 'CmdOrCtrl+=', () => zoom(0.5)), I('Zoom out', 'CmdOrCtrl+-', () => zoom(-0.5)), I('Reset zoom', 'CmdOrCtrl+0', () => zoom(0))] },
     I('Full screen', 'F11', () => win.setFullScreen(!win.isFullScreen())), sep,
     P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
-    P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { if (S().compact) toggleCompact(); win.webContents.focus(); win.webContents.send('open-find'); }),
+    P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { win.webContents.focus(); win.webContents.send('open-find'); }),
     { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), P('Import from another browser', 'import'), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
-    P('This workspace', 'workspace'), P('Agents', 'agents'), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
+    P('This workspace', 'workspace'), P('Agents', 'agents'), I('Claude panel', 'CmdOrCtrl+Shift+L', () => commands.assistant()), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
 function shortcuts() {
@@ -392,6 +417,8 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = S().settings.theme;
   const agentActive = (wc) => [...views].some(([tid, v]) => v.webContents === wc && Date.now() - (agentSeen.get(tid) || 0) < 8000);
   passwords = new Passwords(store); downloads = new Downloads(store, { changed: () => changed(false), notice, agentActive });
+  remote = new Remote({ dir: path.join(store.dir, 'tools'), version: app.getVersion(), changed: () => changed(false), setKey: (k) => { const a = S().agents.find((a) => a.web); if (a) { a.keyHash = k; store.save(); } },
+    run: (name, args) => { const a = S().agents.find((a) => a.web); if (!a) throw new Error('This connection was removed.'); return api.run(a, name, args); } });
   updater = new Updater({ changed: () => changed(false), beforeInstall: () => store.flush() });
   extensions = new Extensions(store, { sessionFor, changed, hooks: (wid) => ({
     createTab: async (d) => { const t = browser.openTab(wid, loadable(d.url) ? d.url : '', { focus: d.active !== false }); return [ensureView(t.id).webContents, win]; },
@@ -411,9 +438,10 @@ app.whenReady().then(async () => {
   for (const [name, fn] of Object.entries(commands)) ipcMain.handle(name, (e, ...a) => { if (e.sender !== win.webContents) throw new Error('Not allowed'); return fn(...a); });
   win.on('resize', show); win.on('closed', () => { win = null; store.flush(); app.quit(); });
   shortcuts();
-  try { await createApi({ store, browser, askUser, changed: () => changed(false) }).start(PORT); }
+  api = createApi({ store, browser, askUser, changed: () => changed(false) });
+  try { await api.start(PORT); }
   catch (e) { serverError = e.code === 'EADDRINUSE' ? `Port ${PORT} is already used by another program, so agents can't connect.` : e.message; }
   await Promise.all(S().workspaces.map((w) => extensions.attach(w.id)));
   await win.loadFile(path.join(__dirname, '../ui/index.html')); show(); changed(false);
 });
-app.on('before-quit', () => store?.flush());
+app.on('before-quit', () => { remote?.child?.kill(); store?.flush(); });

@@ -11,11 +11,16 @@ The installer isn't code-signed yet, so Windows may say it "protected your PC". 
 WorkBro looks for a new release when it starts and every six hours, and shows **Update now** in the sidebar. You can also use **⋯ > Check for updates**. Nothing is downloaded or installed until you press the button. This needs the releases to be public: while this repo is private, the app can't download them. Restart Claude after an update if it was connected.
 
 ## Connect Claude
-1. Open **Agents**, type a name and press **Add agent**. Copy the settings it shows.
-2. Claude desktop app: Settings > Developer > Edit Config, paste them, and restart Claude. If the file already has an `mcpServers` section, add only the `workbro` part.
-3. Back in **Agents**, choose what it may use. New agents have no access.
+**In the browser, without the desktop app**
+1. Open **Agents** and press **Open Claude**. Sign in to your Claude account in the panel on the right.
+2. Press **Turn on the web connection** and copy the link.
+3. In Claude, go to Customize > Connectors, add a custom connector named WorkBro and paste the link. If it asks about sign-in, choose No sign-in.
+4. Back in **Agents**, choose what "Claude on the web" may use. It starts with no access.
 
-Keep WorkBro open while an agent uses it. The key works like a password.
+Claude's website connects from Anthropic's servers, so it needs a link that works over the internet. WorkBro makes one with Cloudflare's free quick tunnels, which have no uptime guarantee. Anyone with the link gets the access you gave that agent, so treat it like a password. It changes every time you turn the connection on, and stops when you turn it off or close WorkBro.
+
+**With the Claude desktop app or another agent on this computer**
+Open the second section in **Agents**, add an agent, and paste the settings into Claude: Settings > Developer > Edit Config. Restart Claude afterwards. If the file already has an `mcpServers` section, add only the `workbro` part.
 
 ## Access levels
 | Level | Meaning |
@@ -32,7 +37,7 @@ Sensitive steps are recognised from English button labels (send, post, pay, dele
 Agents can list, open and close tabs, read pages, take screenshots, scroll, click and type. They can't see saved passwords or open extension pages.
 
 ## Workspaces
-Right-click a workspace button to change its name, icon or colour. The icon can be an emoji, or a logo from a PNG, JPG or ICO file. When the sidebar is hidden, a slim strip still shows every open tab by its icon; right-click a tab for more options.
+Right-click a workspace button to change its name, icon or colour. The icon can be an outline icon that follows the theme, or a logo from a PNG, JPG or ICO file. When the sidebar is hidden, a slim strip still shows every open tab by its icon; right-click a tab for more options.
 
 ## Browser features
 Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, print, screenshot, find on page and settings. Bookmarks, history, passwords and logins belong to one workspace; an extension can be switched on for the workspaces you choose.
@@ -44,12 +49,14 @@ Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, 
 **Passwords** are encrypted with Windows' own protection for your Windows account.
 
 ## Shortcuts
-Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, F12 page tools
+Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, Ctrl+Shift+L Claude panel, F12 page tools
 
 ## Not included yet
-Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync, ChatGPT on the web. Google may refuse sign-in, because it blocks apps built on Electron.
+Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync. Google may refuse sign-in, because it blocks apps built on Electron.
 
 ## Development
 `npm ci`, then `npm start` or `npm test`.
 
 Every push to `main` builds and tests the installer on Windows. To publish a new release, raise `version` in `package.json` and push.
+
+Outline icons are from [Lucide](https://lucide.dev) (ISC License).
