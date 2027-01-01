@@ -10,7 +10,7 @@ const version = () => { try { return cp.execFileSync('powershell', ['-NoProfile'
   const app = await _electron.launch({ executablePath: exe }), ui = await app.firstWindow(); await ui.waitForSelector('#switcher button');
   await ui.evaluate(() => wb.call('createWorkspace', 'Kept')); await sleep(800);
   const agent = cp.spawn(exe, [path.join(home, 'resources', 'app.asar', 'src', 'mcp.js')], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'pipe' }); agent.on('error', () => {}); // Claude's connector may be running during an update
-  await ui.click('.nav #menu', { trial: true }); await ui.evaluate(() => wb.call('update', 'check')); await ui.click('#cards >> text=Update now', { timeout: 30000 }); await ui.waitForSelector('#cards >> text=Restart and update', { timeout: 120000 }); console.log('ok  update found and downloaded');
+  await ui.click('#menu', { trial: true }); await ui.evaluate(() => wb.call('update', 'check')); await ui.click('#cards >> text=Update now', { timeout: 30000 }); await ui.waitForSelector('#cards >> text=Restart and update', { timeout: 120000 }); console.log('ok  update found and downloaded');
   ui.click('#cards >> text=Restart and update').catch(() => {});
   for (let i = 0; i < 90 && !version().startsWith('99'); i++) await sleep(2000);
   assert(version().startsWith('99'), 'still ' + version()); console.log(`ok  updated from ${before} to ${version()}`);
