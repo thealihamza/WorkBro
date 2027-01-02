@@ -18,14 +18,21 @@
       <div class="addr"><input id="address" placeholder="Search or enter address" spellcheck="false" aria-label="Address"><button id="star" title="Bookmark this page (Ctrl+D)" data-icon="star"></button></div>
       <div id="find" hidden><input id="findtext" placeholder="Find on page" aria-label="Find on page"><span id="findcount"></span><button id="findprev" title="Previous" data-icon="chevron-up"></button><button id="findnext" title="Next" data-icon="chevron-down"></button><button id="findclose" title="Close" data-icon="x"></button></div>
       <div id="exts"></div>
-      <button id="assistant" title="Claude panel (Ctrl+Shift+L)"><span data-icon="sparkles"></span><span>Claude</span></button>
+      <button id="assistant" title="Assistant panel (Ctrl+Shift+L)"><span data-icon="sparkles"></span><span>Assistant</span></button>
       <button id="menu" title="Menu" aria-label="Menu" data-icon="ellipsis-vertical"></button>
     </div>
+    <nav id="marks" aria-label="Bookmarks bar"><div id="marklist"></div><button id="markrest" title="More bookmarks" aria-label="More bookmarks" data-icon="chevron-down" hidden></button></nav>
     <div id="approvals" aria-live="assertive"></div>
     <div id="cards"></div>
     <div id="topnote"></div>
   </header>
   <main id="main"></main>
 </div>
-<script src="icons.js"></script><script src="ui.js"></script>
+<section id="chat" aria-label="Assistant">
+  <div class="chathead"><div class="seg"><button data-mode="chat">WorkBro AI</button><button data-mode="claude">Claude</button></div><span class="grow"></span><button id="chatset" class="chatonly" title="Assistant settings" aria-label="Assistant settings" data-icon="settings"></button><button id="chatnew" class="chatonly" title="New chat" aria-label="New chat" data-icon="plus"></button></div>
+  <div id="chatbody" class="chatonly"><div id="chatlog" aria-live="polite"></div>
+    <form id="chatform"><textarea id="chattext" rows="1" placeholder="Ask about this page, or tell me what to do" aria-label="Message"></textarea><button id="chatgo" title="Send" aria-label="Send"></button></form>
+    <div id="chatfoot"></div></div>
+</section>
+<script src="icons.js"></script><script src="ui.js"></script><script src="chat.js"></script>
 </body></html>

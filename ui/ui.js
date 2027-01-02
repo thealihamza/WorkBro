@@ -18,6 +18,34 @@ const when = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'num
 let finding = null; const was = {};
 // Rebuild a part of the sidebar only when its data changed.
 function same(sel, data, build) { const k = JSON.stringify(data ?? null); if (was[sel] !== k) { was[sel] = k; $(sel).replaceChildren(...build(data).filter(Boolean)); } }
+// ---- Bookmarks bar ----
+let marksShown, marksWidth = [], dragged = null;
+async function drawMarks(w, t) {
+  const on = S.bar.mode === 'always' || (S.bar.mode === 'newtab' && !t?.url), key = [w.id, S.bar.rev, S.bar.look].join(); $('#marks').hidden = !on;
+  if (!on || key === marksShown) return; marksShown = key; const list = await call('marks'); if (marksShown !== key) return;
+  const shown = list.slice(0, 80), at = (e) => { const r = e.currentTarget.getBoundingClientRect(); return { x: r.left, y: r.bottom + 4 }; };
+  const clear = () => { for (const e of document.querySelectorAll('.drop,.into')) e.classList.remove('drop', 'into'); };
+  $('#marklist').replaceChildren(...(list.length ? shown.map((b) => {
+    const el = h('button', { className: 'mark', title: b.folder || `${b.title}\n${b.url}`, draggable: !b.folder,
+      onclick: (e) => b.folder ? call('markFolder', b.folder, at(e)) : (close(), call('openMark', b.url, e.ctrlKey || e.shiftKey)), onauxclick: (e) => { if (e.button === 1 && !b.folder) call('openMark', b.url, true); },
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); call('markMenu', { url: b.url, folder: b.folder }); },
+      ondragstart: (e) => { dragged = b.url; e.dataTransfer.setData('text/uri-list', b.url); e.dataTransfer.effectAllowed = 'move'; }, ondragend: () => { dragged = null; clear(); },
+      ondragover: (e) => { if (!dragged || dragged === b.url) return; e.preventDefault(); e.stopPropagation(); clear(); el.classList.add(b.folder ? 'into' : 'drop'); },
+      ondrop: (e) => { if (!dragged) return; e.preventDefault(); e.stopPropagation(); clear(); b.folder ? call('editBookmark', dragged, { folder: b.folder }) : call('moveBookmark', dragged, b.url); }
+    }, h('span', { className: 'ico' }, b.folder ? svg('folder') : b.icon ? h('img', { src: b.icon, alt: '' }) : h('span', { className: 'letter' }, letter(b))), h('span', { className: 'name' }, b.folder || b.title)); return el;
+  }) : [h('span', { className: 'hint' }, 'Press the star to add a page here, or '), h('button', { className: 'mark', onclick: () => open('import') }, 'import your bookmarks')]));
+  marksWidth = [...$('#marklist').children].map((e) => { e.hidden = false; return e.offsetWidth + 2; }); fitMarks();
+}
+// Bookmarks that don't fit go behind the arrow at the end.
+function fitMarks() {
+  const room = $('#marks').clientWidth, all = marksWidth.reduce((a, b) => a + b, 0); let used = 0, n = 0; const limit = all <= room ? room : room - 34;
+  while (n < marksWidth.length && used + marksWidth[n] <= limit) used += marksWidth[n++];
+  [...$('#marklist').children].forEach((e, i) => { if (e.hidden !== i >= n) e.hidden = i >= n; }); $('#markrest').hidden = n >= marksWidth.length; $('#markrest').dataset.from = n;
+}
+new ResizeObserver(() => marksWidth.length && fitMarks()).observe($('#marks'));
+$('#markrest').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); call('markRest', $('#markrest').dataset.from, { x: r.left, y: r.bottom + 4 }); };
+$('#marks').oncontextmenu = (e) => { e.preventDefault(); call('marksBarMenu'); };
+$('#marks').ondragover = (e) => { if (dragged) e.preventDefault(); }; $('#marks').ondrop = (e) => { if (dragged) { e.preventDefault(); call('moveBookmark', dragged, null); } };
 // Movement, unless it is switched off here or in Windows.
 const EASE = 'cubic-bezier(.5,1,.89,1)';
 const move = (el, frames, ms = 180) => S.motion ? el.animate(frames, { duration: ms, easing: EASE }).finished.catch(() => {}) : Promise.resolve();
@@ -41,16 +69,17 @@ function drawTabs(w) {
   }
   if (turn && before >= 0) move(box, [{ opacity: 0, transform: `translateX(${now > before ? 14 : -14}px)` }, { opacity: 1, transform: 'none' }]);
 }
+let drawChatFoot; // set by chat.js
 function draw(s) {
   S = s; const w = ws(), t = tab();
   document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact); document.body.classList.toggle('still', !S.motion); document.body.classList.toggle('web', !panel && !!t?.url && !t.error);
-  document.documentElement.style.setProperty('--assist', S.assistant ? S.assistant + 8 + 'px' : '0px'); $('#assistant').classList.toggle('on', !!S.assistant);
+  document.documentElement.style.setProperty('--assist', S.assistant ? S.assistant + 8 + 'px' : '0px'); if (S.assistant) document.documentElement.style.setProperty('--aw', S.assistant + 'px'); document.body.classList.toggle('assist', !!S.assistant); document.body.classList.toggle('claude', S.assistantMode === 'claude'); for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === S.assistantMode); drawChatFoot?.(); $('#assistant').classList.toggle('on', !!S.assistant);
   $(S.compact ? '#topnote' : '#sidenote').append($('#note'));
   $('#compact').title = S.compact ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
   $('#back').disabled = !S.canBack; $('#forward').disabled = !S.canForward;
   if (document.activeElement !== $('#address')) $('#address').value = t?.url || '';
   if (document.activeElement !== $('#wsname')) $('#wsname').value = w.name;
-  drawTabs(w);
+  drawTabs(w); drawMarks(w, t);
   same('#wsicon', [w.icon, w.name.slice(0, 2)], () => [badge(w)]);
   same('#switcher', S.workspaces.map((x) => [x.id, x.name, x.icon, x.color]), () => [...S.workspaces.map((x) => { const b = h('button', { title: `${x.name} (right-click to change its icon)`, 'aria-label': x.name, onclick: () => call('selectWorkspace', x.id), oncontextmenu: (e) => { e.preventDefault(); call('workspaceMenu', x.id); } }, badge(x)); b.dataset.ws = x.id; b.style.setProperty('--c', x.color); return b; }),
     h('button', { title: 'New workspace', onclick: async () => { close(); await call('createWorkspace', 'New workspace'); await open('workspace'); $('.panel input')?.select(); } }, svg('plus'))]);
@@ -71,11 +100,11 @@ function draw(s) {
       h('button', { className: 'btn main', onclick: () => call('approve', a.id, true) }, 'Allow once'), ' ', h('button', { className: 'btn', onclick: () => call('approve', a.id, false) }, 'Deny')))); }
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
   // Redraw the main area only when what it shows has changed, so typing there isn't interrupted.
-  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh, S.remote], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'workspace' && [w.icon, w.color], panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
+  const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh, S.remote], panel === 'activity' && S.activity[0], panel === 'bookmarks' && [S.bar.rev, detail], panel === 'workspace' && [w.icon, w.color], panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
   if (key !== drawn) { drawn = key; main(); }
 }
 // The page sits below the toolbar, which grows when it shows a question.
-const fit = () => call('top', $('#top').getBoundingClientRect().height);
+const fit = () => { document.documentElement.style.setProperty('--top', $('#top').getBoundingClientRect().height + 'px'); return call('top', $('#top').getBoundingClientRect().height); };
 new ResizeObserver(fit).observe($('#top'));
 let lastView;
 function main() {
@@ -107,6 +136,15 @@ function webConnect() {
     h('li', {}, 'Below, choose what “Claude on the web” may use. Then start a new chat in the panel and ask about your tabs.'),
     h('li', {}, 'The link changes each time you turn this on, so replace it in Claude after restarting WorkBro.'));
 }
+function markRow(b) {
+  const row = h('div', { className: 'set' }), view = () => { row.classList.remove('editing'); row.replaceChildren(h('div', {}, link(b.title, b.url), h('small', {}, b.url)), h('button', { className: 'btn', onclick: edit }, 'Edit'), h('button', { className: 'btn', onclick: () => call('removeBookmark', b.url) }, 'Remove')); };
+  function edit() {
+    const name = h('input', { value: b.title, 'aria-label': 'Name' }), folder = h('input', { value: b.folder || '', placeholder: 'Folder (empty: on the bar)', 'aria-label': 'Folder' }), save = () => { detail = null; call('editBookmark', b.url, { title: name.value, folder: folder.value }); view(); };
+    for (const i of [name, folder]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { e.stopPropagation(); view(); } });
+    row.classList.add('editing'); row.replaceChildren(h('div', { className: 'form', style: 'margin:0' }, name, folder), h('button', { className: 'btn main', onclick: save }, 'Save'), h('button', { className: 'btn', onclick: view }, 'Cancel')); requestAnimationFrame(() => name.select());
+  }
+  detail === b.url ? edit() : view(); return row;
+}
 const panels = {
   agents() {
     const name = h('input', { placeholder: 'Agent name, for example Claude', 'aria-label': 'Agent name' });
@@ -118,7 +156,7 @@ const panels = {
       fresh ? h('div', {}, h('strong', {}, 'Add this to your agent\'s MCP settings. The key is shown only once.'), h('pre', {}, JSON.stringify(fresh, null, 2)), h('button', { className: 'btn', onclick: () => call('copy', JSON.stringify(fresh, null, 2)) }, 'Copy'), ' ', h('button', { className: 'btn', onclick: () => { fresh = null; draw(S); } }, 'Done')) : null),
       S.agents.length ? h('h2', { className: 'sec' }, 'What each agent may use') : null,
       ...S.agents.map((a) => h('section', { className: 'agent-box' }, h('header', {}, h('h2', {}, a.name),
-        a.web ? null : h('button', { className: 'btn', onclick: async () => { fresh = await call('rekeyAgent', a.id); draw(await call('state')); $('#main').scrollTop = 0; } }, 'New key'), h('button', { className: 'btn', onclick: () => call('removeAgent', a.id) }, 'Remove')),
+        a.web || a.builtin ? null : h('button', { className: 'btn', onclick: async () => { fresh = await call('rekeyAgent', a.id); draw(await call('state')); $('#main').scrollTop = 0; } }, 'New key'), a.builtin ? null : h('button', { className: 'btn', onclick: () => call('removeAgent', a.id) }, 'Remove')),
         h('div', { className: 'g' }, h('span', {}, 'Whole environment'), picker(a, 'environment', null, a.grants.environment)),
         ...S.workspaces.flatMap((w) => [h('div', { className: 'g' }, h('span', {}, w.name), picker(a, 'workspaces', w.id, a.grants.workspaces[w.id], 'Same as environment')),
           ...w.tabs.map((t) => h('div', { className: 'g sub' }, h('span', {}, title(t)), picker(a, 'tabs', t.id, a.grants.tabs[t.id], 'Same as workspace')))]))));
@@ -150,9 +188,10 @@ const panels = {
       h('h2', { className: 'sec' }, 'Colour'), h('div', { className: 'swatches' }, ...S.colors.map((c, i) => { const b = h('button', { 'aria-label': `Colour ${i + 1}`, className: c === w.color ? 'on' : '', onclick: () => set({ color: c }) }); b.style.background = c; return b; })));
   },
   bookmarks() {
+    if (detail) setTimeout(() => $('.editing')?.scrollIntoView({ block: 'center' }), 60);
     const list = h('div'), id = ws().id;
     const fill = async (q) => { const r = await call('bookmarks', q), groups = Object.groupBy(r, (b) => b.folder || ''); if (ws().id !== id) return;
-      list.replaceChildren(...(r.length ? Object.entries(groups).flatMap(([f, items]) => [f ? h('h2', { className: 'sec' }, f) : '', ...items.map((b) => h('div', { className: 'set' }, h('div', {}, link(b.title, b.url), h('small', {}, b.url)), h('button', { className: 'btn', onclick: () => call('removeBookmark', b.url) }, 'Remove')))]) : [h('p', {}, 'Nothing here yet. Press Ctrl+D or the star to bookmark a page.')])); };
+      list.replaceChildren(...(r.length ? Object.entries(groups).flatMap(([f, items]) => [f ? h('h2', { className: 'sec' }, f) : '', ...items.map((b) => markRow(b))]) : [h('p', {}, 'Nothing here yet. Press Ctrl+D or the star to bookmark a page.')])); };
     fill('');
     return h('div', { className: 'panel' }, h('h1', {}, `Bookmarks in ${ws().name}`), h('p', {}, 'Other workspaces keep their own bookmarks.'),
       h('div', { className: 'head' }, h('input', { placeholder: 'Search bookmarks', 'aria-label': 'Search bookmarks', oninput: (e) => fill(e.target.value) }), h('button', { className: 'btn', onclick: () => open('import') }, 'Import from Edge or Chrome'), h('button', { className: 'btn', onclick: () => call('importBookmarks') }, 'Import HTML file')), list);
@@ -195,6 +234,7 @@ const panels = {
       row('Updates', updateText(S.update), updateButton(S.update)),
       row('Search engine', 'Used when you type words in the address bar', choose('search', { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' })),
       row('Appearance', '', choose('theme', { system: 'Same as Windows', light: 'Light', dark: 'Dark' })),
+      row('Bookmarks bar', 'Ctrl+Shift+B shows or hides it', choose('marksBar', { always: 'Always show', newtab: 'Only on a new tab', never: 'Hide' })),
       row('Put unused tabs to sleep', 'Frees memory. Tabs playing sound, in a call, used by an agent or holding unsaved typing stay awake, and so does WhatsApp.', choose('sleepAfter', { 15: 'After 15 minutes', 30: 'After 30 minutes', 60: 'After 1 hour', 120: 'After 2 hours', 0: 'Never' })),
       row(check('Smooth animations', s.motion, (on) => call('set', 'motion', on)), ''),
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
@@ -205,7 +245,8 @@ const panels = {
   activity: () => h('div', { className: 'panel' }, h('h1', {}, 'Agent activity'), h('p', {}, 'Everything agents did or tried to do.'),
     ...(S.activity.length ? S.activity.map((x) => h('div', { className: 'item' }, h('time', {}, when(x.time)), h('div', {}, `${x.agent}: ${x.action.replace(/_/g, ' ')}`, x.workspace ? ` in ${x.workspace}` : '', x.detail ? h('small', {}, x.detail) : null, x.ok ? null : h('small', { className: 'bad' }, x.error)))) : [h('p', {}, 'No agent has connected yet.')]))
 };
-async function open(p) { panel = p; const s = await call('panel', p); if (panel === p) draw(s); }
+let detail = null;
+async function open(p, about) { panel = p; detail = typeof about === 'string' ? about : null; const s = await call('panel', p); if (panel === p) draw(s); }
 function openFind() { if (!tab()?.url) return; close(); finding = tab().id; $('#find').hidden = false; $('#findtext').focus(); $('#findtext').select(); }
 function closeFind() { finding = null; $('#find').hidden = true; call('find', ''); }
 function close() { if (!panel) return; panel = null; fresh = null; call('panel', false); draw(S); }

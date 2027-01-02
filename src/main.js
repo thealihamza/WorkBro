@@ -1,11 +1,14 @@
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme, nativeImage, systemPreferences } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme, nativeImage, systemPreferences, safeStorage, net } = require('electron');
 const os = require('os'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Store, id, sha } = require('./store');
 const { createApi } = require('./server');
-const { LEVELS, safeUrl } = require('./access');
+const { LEVELS, levelFor, safeUrl } = require('./access');
 const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
 const { inPage } = require('./page');
+const { Chat } = require('./chat');
+const { forChat } = require('./mcp-tools');
+const { Marks, fromHtml } = require('./marks');
 const importer = require('./importer');
 const { Remote } = require('./remote');
 const { Updater } = require('./updater');
@@ -20,7 +23,7 @@ app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
 
 const SEARCH = { google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=', duckduckgo: 'https://duckduckgo.com/?q=', brave: 'https://search.brave.com/search?q=', ecosia: 'https://www.ecosia.org/search?q=' };
 
-let passwords, downloads, extensions, updater, remote, api, topHeight = 52, assistant = null, assistantUsed = 0, assistantUrl = 'https://claude.ai/new', find = null, note = null;
+let chat, marks, passwords, downloads, extensions, updater, remote, api, topHeight = 86, assistant = null, assistantUsed = 0, assistantUrl = 'https://claude.ai/new', find = null, note = null;
 const loginForms = new Set();
 let win, store, panel = false, serverError = null;
 const views = new Map();      // tabId -> WebContentsView
@@ -43,7 +46,7 @@ function snapshot(all) { // long lists are sent only while their page is open
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
     workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000, asleep: !!t.url && !views.has(t.id) })) })),
-    colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact, assistant: S().assistant ? assistantWidth() : 0, remote: remote.state, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
+    bar: { rev: marks.rev, look: marks.look, mode: S().settings.marksBar }, colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact, assistantMode: S().assistantMode, helper: helper() ? { id: helper().id, access: levelFor(helper(), { wsId: S().activeWorkspace }) } : null, assistant: S().assistant ? assistantWidth() : 0, remote: remote.state, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: all || panel === 'activity' ? store.activity.slice(0, 200) : [], motion: motion(),
     ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: all || panel === 'downloads' ? downloads.all.slice(0, 100) : [], version: app.getVersion(), update: updater.state,
     approvals: [...approvals.values()].map(({ id, agent, what }) => ({ id, agent, what })), serverError, port: PORT
@@ -97,7 +100,7 @@ const browser = {
     S().workspaces = S().workspaces.filter((x) => x !== w);
     for (const a of S().agents) { delete a.grants.workspaces[wid]; for (const t of w.tabs) delete a.grants.tabs[t.id]; }
     if (S().activeWorkspace === wid) S().activeWorkspace = S().workspaces[0].id;
-    store.dropHistory(wid); passwords.dropWorkspace(wid); downloads.dropWorkspace(wid);
+    store.dropHistory(wid); passwords.dropWorkspace(wid); marks.dropWorkspace(wid); downloads.dropWorkspace(wid);
     for (const x of S().extensions) if (x.on.includes(wid)) { if (extensions.host(wid)) sessionFor(wid).extensions.removeExtension(x.id); x.on = x.on.filter((i) => i !== wid); }
     show(); changed();
     const s = sessionFor(wid); await s.clearStorageData(); await s.clearCache(); await s.clearAuthCache();
@@ -163,7 +166,7 @@ const saveIcons = () => store.queue('icons.json', () => Object.fromEntries([...i
 const setIcon = (tid, d) => {
   if (!findTab(tid).t) return; let img; try { img = nativeImage.createFromDataURL(d); } catch {}
   if (img && !img.isEmpty()) { if (img.getSize().width > 32) d = img.resize({ width: 32, quality: 'best' }).toDataURL(); } else if (d.length > 100000) return; // SVG and ICO files stay as they are
-  icons.set(tid, d); saveIcons();
+  icons.set(tid, d); saveIcons(); const { w, t } = findTab(tid); marks.keepIcon(w, t.url, d);
 };
 const dropIcon = (tid) => { if (icons.delete(tid)) saveIcons(); };
 function ensureView(tid) {
@@ -201,6 +204,7 @@ function ensureView(tid) {
     const m = [];
     if (safeUrl(p.linkURL)) m.push({ label: 'Open link in new tab', click: () => browser.openTab(w.id, p.linkURL, { focus: false }) }, { label: 'Copy link', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (p.isEditable) m.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText) m.push({ role: 'copy' });
+    if (p.selectionText.trim()) m.push({ label: 'Ask the assistant about this', click: () => { S().assistant = true; S().assistantMode = 'chat'; slide(); win.webContents.focus(); win.webContents.send('chat-ask', p.selectionText.trim().slice(0, 4000)); } });
     m.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => step(wc, -1) }, { label: 'Reload', click: () => wc.reload() }, { label: 'Save page as…', click: () => savePage(wc) }, { label: 'Print…', click: () => wc.print({}, () => {}) });
     if (p.hasImageContents && safeUrl(p.srcURL)) m.push({ label: 'Save image', click: () => wc.downloadURL(p.srcURL) });
     const extra = extensions.host(w.id)?.getContextMenuItems(wc, p) || []; if (extra.length) m.push({ type: 'separator' }, ...extra);
@@ -268,7 +272,7 @@ async function rest(everything) {
   const now = current().t; if (now) lastUsed.set(now.id, Date.now());
   const set = S().settings.sleepAfter, limit = (os.freemem() / os.totalmem() < 0.12 ? Math.min(set, 5) : set) * MIN; if (!set && !everything) return 0;
   let n = 0; for (const tid of [...views.keys()].sort((a, b) => (lastUsed.get(a) || 0) - (lastUsed.get(b) || 0))) if ((everything || !within(Math.max(lastUsed.get(tid) || 0, agentSeen.get(tid) || 0), limit)) && !(await sleepTab(tid, false))) n++;
-  if (assistant && !S().assistant && !assistant.webContents.isCurrentlyAudible() && !within(assistantUsed, Math.max(limit, 30 * MIN)) && ![...agentSeen.values()].some((t) => within(t, 10 * MIN))) { assistantUrl = assistant.webContents.getURL(); win.contentView.removeChildView(assistant); assistant.webContents.close(); assistant = null; }
+  if (assistant && !claudeOn() && !assistant.webContents.isCurrentlyAudible() && !within(assistantUsed, Math.max(limit, 30 * MIN)) && ![...agentSeen.values()].some((t) => within(t, 10 * MIN))) { assistantUrl = assistant.webContents.getURL(); win.contentView.removeChildView(assistant); assistant.webContents.close(); assistant = null; }
   return n;
 }
 function memory() {
@@ -285,7 +289,8 @@ const spots = new WeakMap(), moving = new Map(); let ticker = null;
 function place(v, to, move) {
   const old = spots.get(v), key = JSON.stringify(to); if (old?.key === key) return; spots.set(v, { key, to });
   if (!move || !old) { moving.delete(v); return v.setBounds(to); }
-  const from = v.getBounds(), size = { width: Math.max(old.to.width, to.width), height: Math.max(old.to.height, to.height) };
+  const from = v.getBounds(), edge = old.to.x === to.x ? Math.min : Math.max; // only the right edge moves: make room for the side panel straight away
+  const size = { width: edge(old.to.width, to.width), height: Math.max(old.to.height, to.height) };
   v.setBounds({ x: from.x, y: from.y, ...size }); moving.set(v, { from, to, size, start: performance.now() });
   ticker ||= setInterval(frame, 8);
 }
@@ -294,11 +299,14 @@ function frame() {
     if (v.webContents?.isDestroyed?.() !== false) { moving.delete(v); continue; }
     const t = Math.min(1, (performance.now() - m.start) / MOVE), k = 1 - (1 - t) ** 2;
     if (t < 1) { v.setBounds({ x: Math.round(m.from.x + (m.to.x - m.from.x) * k), y: Math.round(m.from.y + (m.to.y - m.from.y) * k), ...m.size }); continue; }
-    moving.delete(v); v.setBounds(m.to); if (v === assistant && !S().assistant) v.setVisible(false);
+    moving.delete(v); v.setBounds(m.to); if (v === assistant && !claudeOn()) v.setVisible(false);
   }
   if (!moving.size) { clearInterval(ticker); ticker = null; }
 }
 const sideWidth = () => (S().compact ? RAIL : SIDEBAR);
+const HEAD = 46; // the strip at the top of the side panel
+const claudeOn = () => S().assistant && S().assistantMode === 'claude';
+const helper = () => S().agents.find((a) => a.builtin);
 const assistantWidth = () => Math.round(Math.min(440, (win.getContentSize()[0] - sideWidth()) * 0.45));
 function area() {
   const [w, h] = win.getContentSize(), x = sideWidth(), right = S().assistant ? assistantWidth() + GAP : 0;
@@ -306,8 +314,8 @@ function area() {
 }
 // Claude's website beside the page, with one sign-in shared by all workspaces. Agents can't see or control it.
 function showAssistant(move) {
-  const [w] = win.getContentSize(), a = area(), size = { y: a.y, width: assistantWidth(), height: a.height }, off = { x: w, ...size };
-  if (!S().assistant) { if (assistant) { assistantUsed ||= Date.now(); place(assistant, off, move && assistant.getVisible()); if (!moving.has(assistant)) assistant.setVisible(false); } return; }
+  const [w] = win.getContentSize(), a = area(), size = { y: a.y + HEAD, width: assistantWidth(), height: a.height - HEAD }, off = { x: w, ...size };
+  if (!claudeOn()) { if (assistant) { assistantUsed ||= Date.now(); place(assistant, off, move && !S().assistant && assistant.getVisible()); if (!moving.has(assistant)) assistant.setVisible(false); } return; }
   assistantUsed = 0;
   if (!assistant) {
     assistant = new WebContentsView({ webPreferences: { session: sessionFor('assistant'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
@@ -397,7 +405,7 @@ const commands = {
   reload: () => { const { t } = current(); if (!t?.url) return; if (errors.has(t.id)) browser.navigate(t.id, t.url); else views.get(t.id)?.webContents.reload(); },
   compact: toggleCompact,
   top: (h) => { h = Math.round(h); if (h >= 40 && h <= 600 && h !== topHeight) { topHeight = h; show(true); } },
-  assistant: (page) => { const go = page === 'connectors'; S().assistant = go || !S().assistant; slide(); if (go) assistant.webContents.loadURL('https://claude.ai/customize/connectors').catch(() => {}); changed(); },
+  assistant: (page) => { const go = page === 'connectors'; S().assistant = go || !S().assistant; if (go) S().assistantMode = 'claude'; slide(); if (go) assistant.webContents.loadURL('https://claude.ai/customize/connectors').catch(() => {}); changed(); },
   remote: async (on) => {
     if (!on) return remote.stop();
     const r = await dialog.showMessageBox(win, { type: 'question', message: 'Turn on the web connection?', buttons: ['Turn on', 'Cancel'], defaultId: 1, cancelId: 1,
@@ -406,29 +414,43 @@ const commands = {
     await remote.start(); changed();
   },
   update: (action) => ({ check: () => updater.check(), download: () => updater.download(), install: () => updater.install() })[action]?.(),
+  assistantMode: (m) => { if (['chat', 'claude'].includes(m)) { S().assistantMode = m; slide(); } },
+  chat: () => chat.view(), chatSend: (text) => { chat.send(text); }, chatStop: () => chat.stop(), chatNew: () => chat.newChat(),
+  aiModels: () => attempt(() => chat.models()), aiModel: (m) => chat.setModel(m), aiUse: (p) => chat.use(p), aiForget: (p) => chat.forget(p),
+  aiConnect: async (p, key, base) => {
+    try { await chat.connect(p, key, base); } catch (e) { return e.message; }
+    if (!helper()) S().agents.unshift({ id: id('agent'), name: 'WorkBro assistant', builtin: true, keyHash: sha(crypto.randomBytes(32).toString('hex')), grants: { environment: 'none', workspaces: { [S().activeWorkspace]: 'act' }, tabs: {} } }); changed(); return '';
+  },
   menu: () => { Menu.buildFromTemplate(template()).popup({ window: win }); },
-  bookmark: () => { const { w, t } = current(); if (!t || !safeUrl(t.url)) return; const i = w.bookmarks.findIndex((b) => b.url === t.url); if (i < 0) w.bookmarks.push({ url: t.url, title: t.title || t.url }); else w.bookmarks.splice(i, 1); changed(); },
-  removeBookmark: (url) => { const { w } = current(); w.bookmarks = w.bookmarks.filter((b) => b.url !== url); changed(); },
+  bookmark: () => { const { w, t } = current(); if (!t || !safeUrl(t.url)) return; if (w.bookmarks.some((b) => b.url === t.url)) return marks.remove(w, t.url); marks.add(w, [{ url: t.url, title: t.title || t.url }]); if (icons.get(t.id)) marks.keepIcon(w, t.url, icons.get(t.id)); },
+  removeBookmark: (url) => marks.remove(current().w, url),
+  editBookmark: (url, to = {}) => marks.change(current().w, url, to),
+  moveBookmark: (url, before) => marks.move(current().w, url, before),
+  marks: () => marks.bar(current().w),
+  openMark: (url, fresh) => { if (current().w.bookmarks.some((b) => b.url === url)) openMark(url, fresh === true); },
+  markFolder: (name, at) => marks.openFolder(win, current().w, String(name), at),
+  markRest: (from, at) => marks.openRest(win, current().w, Number(from) || 0, at),
+  markMenu: (what) => marks.context(win, current().w, what || {}),
+  marksBarMenu: () => marks.popup(win, [{ label: 'Manage bookmarks', click: () => openPanel('bookmarks') }, { label: 'Import from another browser', click: () => openPanel('import') }, { type: 'separator' }, ...marksBarChoices()]),
   bookmarks: (q = '') => { q = String(q).toLowerCase(); return current().w.bookmarks.filter((b) => `${b.title} ${b.url} ${b.folder || ''}`.toLowerCase().includes(q)).slice(0, 1000); },
   browserProfiles: () => importer.profiles(),
   importBrowser: (pid, target, what = {}) => attempt(async () => {
     const p = importer.profiles().find((p) => p.id === pid); if (!p) throw new Error('That browser profile was not found.');
-    const marks = what.bookmarks === true ? importer.bookmarks(pid) : [], past = what.history === true ? importer.history(pid) : []; // read everything first, so a failure changes nothing
+    const found = what.bookmarks === true ? importer.bookmarks(pid) : [], past = what.history === true ? importer.history(pid) : []; // read everything first, so a failure changes nothing
     const w = target === 'new' ? browser.createWorkspace(p.name.slice(0, 60)) : wsOf(target); if (!w) throw new Error('That workspace no longer exists.');
-    const have = new Set(w.bookmarks.map((b) => b.url)); let n = 0; for (const b of marks) if (!have.has(b.url)) { have.add(b.url); w.bookmarks.push(b); n++; }
+    const n = marks.add(w, found); for (const i of importer.icons(pid, found)) marks.keepIcon(w, i.url, i.data);
     const h = store.mergeHistory(w.id, past); selectWs(w.id); changed(); return [what.bookmarks && `${n} bookmarks`, what.history && `${h} history entries`].filter(Boolean).join(' and ') + ` added to ${w.name}`;
   }, (m) => m),
   importBookmarks: async () => {
     const f = await pick('Bookmarks file exported from Edge or Chrome', ['html', 'htm']); if (!f) return;
-    const { w } = current(), text = (s) => s.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]); let n = 0;
-    for (const m of f.matchAll(/<a\s[^>]*?href="([^"]+)"[^>]*>(.*?)<\/a>/gis)) { const url = text(m[1]); if (safeUrl(url) && !w.bookmarks.some((b) => b.url === url)) { w.bookmarks.push({ url, title: text(m[2]).slice(0, 200) || url }); n++; } }
+    const { w } = current(), n = marks.add(w, fromHtml(f).filter((b) => safeUrl(b.url)));
     notice(`${n} bookmarks added to ${w.name}`); changed();
   },
   openUrl: (url) => { const { w, t } = current(); if (!safeUrl(url)) return; if (t && !t.url) browser.navigate(t.id, url); else browser.openTab(w.id, url); },
   set: (key, value) => {
     const s = S().settings;
     if (key === 'search' && SEARCH[value]) s.search = value; else if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) nativeTheme.themeSource = s.theme = value;
-    else if (['askDownload', 'savePasswords', 'agentShow', 'motion'].includes(key)) s[key] = value === true; else if (key === 'sleepAfter' && [0, 15, 30, 60, 120].includes(Number(value))) s.sleepAfter = Number(value); changed();
+    else if (['askDownload', 'savePasswords', 'agentShow', 'motion'].includes(key)) s[key] = value === true; else if (key === 'marksBar' && ['always', 'newtab', 'never'].includes(value)) s.marksBar = value; else if (key === 'sleepAfter' && [0, 15, 30, 60, 120].includes(Number(value))) s.sleepAfter = Number(value); changed();
   },
   chooseDownloadDir: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: downloads.dir() }); if (!r.canceled) { S().settings.downloadDir = r.filePaths[0]; changed(); } },
   clearData: async (what) => {
@@ -462,7 +484,7 @@ const commands = {
   history: (wid, q = '') => store.history(wid).filter((h) => (h.url + h.title).toLowerCase().includes(String(q).toLowerCase())).slice(0, 300),
   clearHistory: (wid) => store.clearHistory(wid),
   addAgent: (name) => { const a = { id: id('agent'), name: String(name || 'Claude').slice(0, 40), grants: { environment: 'none', workspaces: {}, tabs: {} } }; const k = newKey(a); S().agents.push(a); changed(); return config(a, k); },
-  rekeyAgent: (aid) => { const a = S().agents.find((a) => a.id === aid); if (!a || a.web) return; const k = newKey(a); changed(); return config(a, k); },
+  rekeyAgent: (aid) => { const a = S().agents.find((a) => a.id === aid); if (!a || a.web || a.builtin) return; const k = newKey(a); changed(); return config(a, k); },
   removeAgent: (aid) => { if (S().agents.find((a) => a.id === aid)?.web) remote.stop(); S().agents = S().agents.filter((a) => a.id !== aid); changed(); },
   grant: (aid, scope, target, level) => {
     const a = S().agents.find((a) => a.id === aid); if (!a || (level && !LEVELS.includes(level))) return;
@@ -482,7 +504,9 @@ async function screenshot() {
   const img = await wc.capturePage(), file = downloads.free(`Screenshot ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`);
   await fs.promises.writeFile(file, img.toPNG()); clipboard.writeImage(img); notice(`Screenshot copied, and saved as ${path.basename(file)}`);
 }
-const openPanel = (name) => { win.webContents.focus(); win.webContents.send('open-panel', name); };
+const openPanel = (name, detail) => { win.webContents.focus(); win.webContents.send('open-panel', name, detail); };
+function openMark(url, fresh) { const { w, t } = current(); if (fresh || !t) browser.openTab(w.id, url, { focus: !fresh }); else browser.navigate(t.id, url); if (!fresh) views.get(current().t?.id)?.webContents.focus(); }
+const marksBarChoices = () => [['always', 'Always show the bookmarks bar'], ['newtab', 'Show it only on a new tab'], ['never', 'Hide it']].map(([v, label]) => ({ label, type: 'radio', checked: S().settings.marksBar === v, click: () => commands.set('marksBar', v) }));
 // The same list makes the menu button and the keyboard shortcuts.
 function template() {
   const wc = () => { const { t } = current(); return t && views.get(t.id)?.webContents; };
@@ -493,10 +517,10 @@ function template() {
     I('New tab', 'CmdOrCtrl+T', commands.newTab), I('New workspace', 'CmdOrCtrl+N', () => { commands.createWorkspace('New workspace'); }), I('Close tab', 'CmdOrCtrl+W', () => { const { t } = current(); if (t) browser.closeTab(t.id); }), sep,
     { label: `Zoom (${pageExtras(current().t).zoom}%)`, submenu: [I('Zoom in', 'CmdOrCtrl+=', () => zoom(0.5)), I('Zoom out', 'CmdOrCtrl+-', () => zoom(-0.5)), I('Reset zoom', 'CmdOrCtrl+0', () => zoom(0))] },
     I('Full screen', 'F11', () => win.setFullScreen(!win.isFullScreen())), sep,
-    P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
+    P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), I(S().settings.marksBar === 'always' ? 'Hide bookmarks bar' : 'Show bookmarks bar', 'CmdOrCtrl+Shift+B', () => commands.set('marksBar', S().settings.marksBar === 'always' ? 'never' : 'always')), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
     P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { win.webContents.focus(); win.webContents.send('open-find'); }),
     { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), P('Import from another browser', 'import'), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity'), P('Performance', 'performance', 'Shift+Escape')] }, sep,
-    P('This workspace', 'workspace'), P('Agents', 'agents'), I('Claude panel', 'CmdOrCtrl+Shift+L', () => commands.assistant()), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
+    P('This workspace', 'workspace'), P('Agents', 'agents'), I('Assistant panel', 'CmdOrCtrl+Shift+L', () => commands.assistant()), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
 function shortcuts() {
@@ -512,6 +536,12 @@ function shortcuts() {
 app.whenReady().then(async () => {
   store = new Store(path.join(app.getPath('userData'), 'workspace-data'));
   for (const [tid, d] of Object.entries(store.load('icons.json', {}))) if (findTab(tid).t) icons.set(tid, d);
+  marks = new Marks(store, { changed, open: openMark, edit: (url) => openPanel('bookmarks', url), confirm: async (message, detail, yes) => (await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: [yes, 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0 });
+  S().assistantMode ||= S().assistant ? 'claude' : 'chat'; let telling = null;
+  const tell = () => { telling ||= setTimeout(() => { telling = null; if (win && !win.isDestroyed()) win.webContents.send('chat', chat.view()); }, 50); };
+  chat = new Chat({ store, safe: safeStorage, fetch: (u, o) => net.fetch(u, o), tools: forChat(), changed: tell, run: (name, args) => api.run(helper(), name, args),
+    stopWaiting: () => { for (const a of [...approvals.values()]) if (a.agent === helper()?.name) a.done(false); },
+    context: () => { const { w, t } = current(), at = levelFor(helper(), { wsId: w.id, tabId: t?.id }); return at === 'none' ? `[The user is in the workspace "${w.name}". You have no access to it; they can change that below the chat.]` : `[The user is looking at: ${t?.url ? `tab_id ${t.id}, "${(t.title || '').slice(0, 150)}", ${t.url.slice(0, 300)}` : 'an empty new tab' + (t ? `, tab_id ${t.id}` : '')}. Workspace "${w.name}", workspace_id ${w.id}. Your access: ${at}. Today is ${new Date().toDateString()}.]`; } });
   nativeTheme.themeSource = S().settings.theme;
   const agentActive = (wc) => [...views].some(([tid, v]) => v.webContents === wc && Date.now() - (agentSeen.get(tid) || 0) < 8000);
   passwords = new Passwords(store); downloads = new Downloads(store, { changed: () => changed(false), notice, agentActive });

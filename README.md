@@ -8,7 +8,15 @@ Download `WorkBro-Setup-x.y.z.exe` from [Releases](../../releases/latest) and op
 The installer isn't code-signed yet, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**, only if you downloaded it from this repo.
 
 ## Updates
-WorkBro looks for a new release when it starts and every six hours, and shows **Update now** in the sidebar. You can also use **⋯ > Check for updates**. Nothing is downloaded or installed until you press the button. This needs the releases to be public: while this repo is private, the app can't download them. Restart Claude after an update if it was connected.
+WorkBro looks for a new release when it starts and every six hours, and shows **Update now** in the sidebar. You can also use **⋯ > Check for updates**. Nothing is downloaded or installed until you press the button. This needs the releases to stay public. Restart Claude after an update if it was connected.
+
+## Use DeepSeek or OpenAI inside WorkBro
+
+1. Press **Assistant** at the top right (Ctrl+Shift+L).
+2. Choose DeepSeek, OpenAI, or another OpenAI-compatible service, paste your own API key and press **Connect**. The service charges your API account for what you use. That is separate from a ChatGPT or DeepSeek chat account.
+3. Ask about the page, or tell it what to do. Below the chat you choose the model and what it may do in the current workspace. It starts with access only to the workspace you were in when you connected.
+
+Sending, posting, paying and similar actions wait for your OK. It can't type passwords, card numbers or codes. **Your key** is encrypted for your Windows account. **Page text** that the assistant reads is sent to the service you chose, so set a workspace to "No access" if its pages should stay private. Chats are kept in memory only and are gone when you close WorkBro. You can also select text on a page, right-click it and choose **Ask the assistant about this**.
 
 ## Connect Claude
 **In the browser, without the desktop app**
@@ -42,6 +50,8 @@ Right-click a workspace button to change its name, icon or colour. The icon can 
 ## Browser features
 Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, print, screenshot, find on page and settings. Bookmarks, history, passwords and logins belong to one workspace; an extension can be switched on for the workspaces you choose.
 
+**Bookmarks bar:** press the star to add a page. Drag to reorder or to drop into a folder, right-click to edit or delete, and press Ctrl+Shift+B to show or hide the bar. Each workspace has its own.
+
 **Moving from Edge, Chrome or Brave:** choose **⋯ > More tools > Import from another browser**. Bookmarks and history come straight from each browser profile into the workspace you choose. Passwords need a CSV file exported from that browser. Delete the CSV afterwards, because anyone can read it.
 
 **Extensions:** open one in the Chrome Web Store and press **Add to WorkBro** at the bottom right of the page. WorkBro checks its signature before installing. Electron supports only part of Chrome's extension system, so some won't work, including any that need a side panel or browser control, such as Claude in Chrome. Extensions don't update themselves: remove and add one again to update it.
@@ -54,7 +64,7 @@ Tabs you haven't used for 30 minutes go to sleep and give their memory back. The
 Animations follow the Windows animation setting and can be switched off in Settings.
 
 ## Shortcuts
-Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, Ctrl+Shift+L Claude panel, Shift+Esc performance, F12 page tools
+Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, Ctrl+Shift+B bookmarks bar, Ctrl+Shift+L assistant panel, Shift+Esc performance, F12 page tools
 
 ## Not included yet
 Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync. Google may refuse sign-in, because it blocks apps built on Electron.
