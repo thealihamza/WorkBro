@@ -7,6 +7,7 @@ const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
 const { inPage } = require('./page');
 const { Chat } = require('./chat');
+const { pointer } = require('./pointer');
 const { forChat } = require('./mcp-tools');
 const { Marks, fromHtml } = require('./marks');
 const importer = require('./importer');
@@ -27,7 +28,7 @@ let chat, marks, passwords, downloads, extensions, updater, remote, api, topHeig
 const loginForms = new Set();
 let win, store, panel = false, serverError = null;
 const views = new Map();      // tabId -> WebContentsView
-const loading = new Set(), icons = new Map(), errors = new Map(), agentSeen = new Map();
+const loading = new Set(), icons = new Map(), errors = new Map(), agentSeen = new Map(), busyTabs = new Map();
 const approvals = new Map();
 
 const S = () => store.state;
@@ -45,7 +46,7 @@ function push() {
 function snapshot(all) { // long lists are sent only while their page is open
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
-    workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000, asleep: !!t.url && !views.has(t.id) })) })),
+    workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: busyTabs.get(t.id)?.by, asleep: !!t.url && !views.has(t.id) })) })),
     bar: { rev: marks.rev, look: marks.look, mode: S().settings.marksBar }, colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact, assistantMode: S().assistantMode, helper: helper() ? { id: helper().id, access: levelFor(helper(), { wsId: S().activeWorkspace }) } : null, assistant: S().assistant ? assistantWidth() : 0, remote: remote.state, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
     agents: S().agents.map(({ keyHash, ...a }) => a), activity: all || panel === 'activity' ? store.activity.slice(0, 200) : [], motion: motion(),
     ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: all || panel === 'downloads' ? downloads.all.slice(0, 100) : [], version: app.getVersion(), update: updater.state,
@@ -129,6 +130,9 @@ const browser = {
     return views.get(tid).webContents;
   },
   async picture(wc) {
+    await pointer(wc, 'hide', true); try { return await this.capture(wc); } finally { pointer(wc, 'hide', false); }
+  },
+  async capture(wc) {
     // Works for tabs that are not on screen too.
     const mine = !wc.debugger.isAttached(); if (mine) wc.debugger.attach('1.3');
     try { const r = await Promise.race([wc.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 70 }), new Promise((_, no) => setTimeout(() => no(new Error('The screenshot took too long.')), 10000))]); return r.data; }
@@ -146,7 +150,19 @@ const browser = {
     const { w } = findTab(tid); if (w) await extensions.attach(w.id); await new Promise((r) => setTimeout(r, pause));
     for (let i = 0; i < 200 && views.get(tid)?.webContents.isLoadingMainFrame(); i++) await new Promise((r) => setTimeout(r, 100));
   },
-  markAgent(tid) { agentSeen.set(tid, Date.now()); changed(false); setTimeout(() => changed(false), 4100); }
+  // An agent counts as working on a tab from its first action until a few seconds after its last one (agents think in between), or until the built-in assistant has answered.
+  working(tid, agent) {
+    const b = busyTabs.get(tid) || { calls: 0 }; clearTimeout(b.timer); Object.assign(b, { calls: b.calls + 1, by: agent.name, builtin: !!agent.builtin }); busyTabs.set(tid, b); agentSeen.set(tid, Date.now()); changed(false); let ended = false;
+    const idle = () => { if (b.calls || busyTabs.get(tid) !== b) return; if (b.builtin && chat.busy) b.timer = setTimeout(idle, 1000); else this.rested(tid); };
+    return () => { if (ended) return; ended = true; b.calls--; agentSeen.set(tid, Date.now()); clearTimeout(b.timer); b.timer = setTimeout(idle, 8000); setTimeout(() => { if (!b.calls && busyTabs.get(tid) === b) pointer(views.get(tid)?.webContents, 'rest', b.by); }, 1200); };
+  },
+  rested(tid) { const b = busyTabs.get(tid); if (!b) return; clearTimeout(b.timer); busyTabs.delete(tid); pointer(views.get(tid)?.webContents, 'clear'); changed(false); },
+  async point(tid, agent, text, ref, how) {
+    const wc = views.get(tid)?.webContents, b = busyTabs.get(tid); if (!S().settings.agentCursor || !wc || !b) return;
+    const seen = current().t?.id === tid && !panel && win.isVisible() && !win.isMinimized(), glide = seen && motion(); let at = null; if (ref) try { at = await inPage(wc, 'spot', ref); } catch { return; } // the action itself reports the problem
+    const p = await pointer(wc, 'show', { text: `${agent.name}: ${text}`, color: current().w.tabs.some((t) => t.id === tid) ? current().w.color : findTab(tid).w?.color, from: b.at, at, glide, tap: how === true, sweep: how === 'read' }); if (p) b.at = p;
+    if (glide && ref) await new Promise((r) => setTimeout(r, how === true ? 200 : 450)); // long enough to follow with your eyes
+  }
 };
 
 // WorkBro tells websites its own name. WhatsApp mistakes that for an old Chrome and refuses to open, although the engine is current,
@@ -235,7 +251,7 @@ async function installFrom(link, w) {
   try { return await attempt(() => extensions.install(win, w.id, w.name, link), (ok) => ok && `Extension added to ${w.name}. Reload open pages to use it.`); } finally { installing = false; storeButtons(); }
 }
 const storeButtons = () => { for (const tid of views.keys()) storeButton(tid); };
-function dropView(tid) { closeView(tid); for (const m of [frozen, lastUsed]) m.delete(tid); dropIcon(tid); errors.delete(tid); }
+function dropView(tid) { closeView(tid); clearTimeout(busyTabs.get(tid)?.timer); busyTabs.delete(tid); for (const m of [frozen, lastUsed]) m.delete(tid); dropIcon(tid); errors.delete(tid); }
 function closeView(tid) {
   const v = views.get(tid); views.delete(tid); for (const x of [loginForms, loading, typed, waking]) x.delete(tid);
   if (v) { calls.delete(v.webContents.id); openers.delete(v.webContents.id); win.contentView.removeChildView(v); v.webContents.close(); }
@@ -450,7 +466,7 @@ const commands = {
   set: (key, value) => {
     const s = S().settings;
     if (key === 'search' && SEARCH[value]) s.search = value; else if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) nativeTheme.themeSource = s.theme = value;
-    else if (['askDownload', 'savePasswords', 'agentShow', 'motion'].includes(key)) s[key] = value === true; else if (key === 'marksBar' && ['always', 'newtab', 'never'].includes(value)) s.marksBar = value; else if (key === 'sleepAfter' && [0, 15, 30, 60, 120].includes(Number(value))) s.sleepAfter = Number(value); changed();
+    else if (['askDownload', 'savePasswords', 'agentShow', 'agentCursor', 'motion'].includes(key)) s[key] = value === true; else if (key === 'marksBar' && ['always', 'newtab', 'never'].includes(value)) s.marksBar = value; else if (key === 'sleepAfter' && [0, 15, 30, 60, 120].includes(Number(value))) s.sleepAfter = Number(value); changed();
   },
   chooseDownloadDir: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: downloads.dir() }); if (!r.canceled) { S().settings.downloadDir = r.filePaths[0]; changed(); } },
   clearData: async (what) => {
@@ -538,7 +554,7 @@ app.whenReady().then(async () => {
   for (const [tid, d] of Object.entries(store.load('icons.json', {}))) if (findTab(tid).t) icons.set(tid, d);
   marks = new Marks(store, { changed, open: openMark, edit: (url) => openPanel('bookmarks', url), confirm: async (message, detail, yes) => (await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: [yes, 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0 });
   S().assistantMode ||= S().assistant ? 'claude' : 'chat'; let telling = null;
-  const tell = () => { telling ||= setTimeout(() => { telling = null; if (win && !win.isDestroyed()) win.webContents.send('chat', chat.view()); }, 50); };
+  const tell = () => { telling ||= setTimeout(() => { telling = null; if (win && !win.isDestroyed()) win.webContents.send('chat', chat.view()); if (!chat.busy) for (const [tid, b] of [...busyTabs]) if (b.builtin && !b.calls) browser.rested(tid); }, 50); };
   chat = new Chat({ store, safe: safeStorage, fetch: (u, o) => net.fetch(u, o), tools: forChat(), changed: tell, run: (name, args) => api.run(helper(), name, args),
     stopWaiting: () => { for (const a of [...approvals.values()]) if (a.agent === helper()?.name) a.done(false); },
     context: () => { const { w, t } = current(), at = levelFor(helper(), { wsId: w.id, tabId: t?.id }); return at === 'none' ? `[The user is in the workspace "${w.name}". You have no access to it; they can change that below the chat.]` : `[The user is looking at: ${t?.url ? `tab_id ${t.id}, "${(t.title || '').slice(0, 150)}", ${t.url.slice(0, 300)}` : 'an empty new tab' + (t ? `, tab_id ${t.id}` : '')}. Workspace "${w.name}", workspace_id ${w.id}. Your access: ${at}. Today is ${new Date().toDateString()}.]`; } });

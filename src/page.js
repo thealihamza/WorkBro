@@ -36,6 +36,10 @@ globalThis.__wb ||= (() => {
       const box = (e) => !e.readOnly && !e.disabled && e.value && e.value !== e.defaultValue && !/^(hidden|submit|button|reset|checkbox|radio|search|image)$/.test(e.type);
       return [...document.querySelectorAll('input,textarea')].some(box) || [...document.querySelectorAll('[contenteditable=""],[contenteditable=true]')].some((e) => e.innerText.trim());
     },
+    spot(ref) { // where it is on screen, after bringing it into view
+      const e = get(ref); e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(), x = Math.max(0, r.x), y = Math.max(0, r.y);
+      return { x, y, w: Math.min(innerWidth, r.right) - x, h: Math.min(innerHeight, r.bottom) - y };
+    },
     describe(ref) { return { ...info(get(ref)), url: location.href }; },
     click(ref, want) {
       const e = get(ref);

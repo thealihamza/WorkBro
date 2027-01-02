@@ -18,6 +18,10 @@ WorkBro looks for a new release when it starts and every six hours, and shows **
 
 Sending, posting, paying and similar actions wait for your OK. It can't type passwords, card numbers or codes. **Your key** is encrypted for your Windows account. **Page text** that the assistant reads is sent to the service you chose, so set a workspace to "No access" if its pages should stay private. Chats are kept in memory only and are gone when you close WorkBro. You can also select text on a page, right-click it and choose **Ask the assistant about this**.
 
+## See what an agent is doing
+
+While an agent uses the tab on your screen, the WorkBro window glows at the edges. On the page, a pointer with the agent's name moves to what it is about to use, rings it, and shows each click, typing, scrolling and reading. Before an action that needs your OK, it points at the button first. You can turn off the pointer in Settings; the border always shows. This works for the built-in assistant, Claude and any other connected agent.
+
 ## Connect Claude
 **In the browser, without the desktop app**
 1. Open **Agents** and press **Open Claude**. Sign in to your Claude account in the panel on the right.

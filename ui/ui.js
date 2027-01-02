@@ -72,7 +72,7 @@ function drawTabs(w) {
 let drawChatFoot; // set by chat.js
 function draw(s) {
   S = s; const w = ws(), t = tab();
-  document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact); document.body.classList.toggle('still', !S.motion); document.body.classList.toggle('web', !panel && !!t?.url && !t.error);
+  document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact); document.body.classList.toggle('still', !S.motion); document.body.classList.toggle('working', !!t?.agent); document.body.classList.toggle('web', !panel && !!t?.url && !t.error);
   document.documentElement.style.setProperty('--assist', S.assistant ? S.assistant + 8 + 'px' : '0px'); if (S.assistant) document.documentElement.style.setProperty('--aw', S.assistant + 'px'); document.body.classList.toggle('assist', !!S.assistant); document.body.classList.toggle('claude', S.assistantMode === 'claude'); for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === S.assistantMode); drawChatFoot?.(); $('#assistant').classList.toggle('on', !!S.assistant);
   $(S.compact ? '#topnote' : '#sidenote').append($('#note'));
   $('#compact').title = S.compact ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
@@ -238,7 +238,7 @@ const panels = {
       row('Put unused tabs to sleep', 'Frees memory. Tabs playing sound, in a call, used by an agent or holding unsaved typing stay awake, and so does WhatsApp.', choose('sleepAfter', { 15: 'After 15 minutes', 30: 'After 30 minutes', 60: 'After 1 hour', 120: 'After 2 hours', 0: 'Never' })),
       row(check('Smooth animations', s.motion, (on) => call('set', 'motion', on)), ''),
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
-      row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Let agents bring tabs to the front', s.agentShow, (on) => call('set', 'agentShow', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
+      row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Let agents bring tabs to the front', s.agentShow, (on) => call('set', 'agentShow', on)), ''), row(check('Show what agents do on the page', s.agentCursor, (on) => call('set', 'agentCursor', on)), 'A pointer with the agent\'s name. The glowing border always shows.'), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
       h('h2', { className: 'sec' }, `Clear browsing data in ${ws().name}`), h('div', { className: 'checks' }, check('History', true, (on) => { what.history = on; }), check('Cached files', true, (on) => { what.cache = on; }), check('Cookies and site data (signs you out)', false, (on) => { what.cookies = on; })), h('p', { style: 'margin-top:12px' }, h('button', { className: 'btn', onclick: () => call('clearData', what) }, 'Clear data…')),
       h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history', 'import', 'performance'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
   },
