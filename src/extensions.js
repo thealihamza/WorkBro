@@ -21,8 +21,10 @@ class Extensions {
   }
   list() { return this.all.map((x) => ({ ...x, icon: this.icon(x), failed: this.failed?.[x.id] })); }
   host(ws) { return this.hosts.get(ws); }
-  async attach(ws) {
-    const s = this.sessionFor(ws); if (this.hosts.has(ws)) return;
+  // Starts a workspace's extensions the first time the workspace is used, not when WorkBro opens.
+  attach(ws) { this.started ||= new Map(); if (!this.started.has(ws)) this.started.set(ws, this.begin(ws)); return this.started.get(ws); }
+  async begin(ws) {
+    const s = this.sessionFor(ws);
     this.hosts.set(ws, new ElectronChromeExtensions({ session: s, ...this.hooks(ws) }));
     for (const x of this.all) if (x.on.includes(ws)) await this.load(x, s);
   }
@@ -33,7 +35,7 @@ class Extensions {
   }
   async toggle(xid, ws, on) {
     const x = this.all.find((x) => x.id === xid), s = this.sessionFor(ws); if (!x) return;
-    x.on = x.on.filter((w) => w !== ws); if (on) { x.on.push(ws); await this.load(x, s); } else s.extensions.removeExtension(xid);
+    x.on = x.on.filter((w) => w !== ws); if (on) { const live = this.hosts.has(ws); x.on.push(ws); if (live) await this.load(x, s); } else if (this.hosts.has(ws)) s.extensions.removeExtension(xid);
     this.changed();
   }
   async approve(win, p, ws, name) {
@@ -46,7 +48,7 @@ class Extensions {
   }
   async add(win, ws, name, p, source) {
     if (!(await this.approve(win, p, ws, name))) return false;
-    const s = this.sessionFor(ws), m = this.manifest(p), e = await s.extensions.loadExtension(p);
+    await this.attach(ws); const s = this.sessionFor(ws), m = this.manifest(p), e = await s.extensions.loadExtension(p);
     const old = this.all.find((x) => x.id === e.id), x = old || { id: e.id, on: [] };
     Object.assign(x, { name: this.text(p, m, m.name), description: this.text(p, m, m.description).slice(0, 300), version: m.version, path: p, source }); if (!x.on.includes(ws)) x.on.push(ws); if (!old) this.all.push(x);
     if (e.manifest.background?.service_worker) await s.serviceWorkers.startWorkerForScope(`chrome-extension://${e.id}`).catch(() => {});
@@ -61,7 +63,7 @@ class Extensions {
   }
   async remove(xid) {
     const x = this.all.find((x) => x.id === xid); if (!x) return;
-    for (const ws of x.on) this.sessionFor(ws).extensions.removeExtension(xid);
+    for (const ws of x.on) if (this.hosts.has(ws)) this.sessionFor(ws).extensions.removeExtension(xid);
     this.store.state.extensions = this.all.filter((y) => y !== x); if (x.source === 'store') fs.rmSync(path.join(this.dir, xid), { recursive: true, force: true }); this.changed();
   }
   press(xid, ws, wc, rect) { this.host(ws)?.api.browserAction.activate({ type: 'frame' }, { eventType: 'click', extensionId: xid, tabId: wc.id, anchorRect: rect, alignment: 'left' }); }

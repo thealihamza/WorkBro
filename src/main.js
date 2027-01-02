@@ -1,10 +1,11 @@
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme, nativeImage } = require('electron');
-const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, clipboard, nativeTheme, nativeImage, systemPreferences } = require('electron');
+const os = require('os'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Store, id, sha } = require('./store');
 const { createApi } = require('./server');
 const { LEVELS, safeUrl } = require('./access');
 const { Passwords } = require('./passwords');
 const { Downloads } = require('./downloads');
+const { inPage } = require('./page');
 const importer = require('./importer');
 const { Remote } = require('./remote');
 const { Updater } = require('./updater');
@@ -19,7 +20,7 @@ app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
 
 const SEARCH = { google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=', duckduckgo: 'https://duckduckgo.com/?q=', brave: 'https://search.brave.com/search?q=', ecosia: 'https://www.ecosia.org/search?q=' };
 
-let passwords, downloads, extensions, updater, remote, api, topHeight = 52, assistant = null, find = null, note = null;
+let passwords, downloads, extensions, updater, remote, api, topHeight = 52, assistant = null, assistantUsed = 0, assistantUrl = 'https://claude.ai/new', find = null, note = null;
 const loginForms = new Set();
 let win, store, panel = false, serverError = null;
 const views = new Map();      // tabId -> WebContentsView
@@ -32,19 +33,19 @@ const findTab = (tid) => { for (const w of S().workspaces) { const t = w.tabs.fi
 const current = () => { const w = wsOf(S().activeWorkspace); return { w, t: w?.tabs.find((t) => t.id === w.activeTab) }; };
 
 // ---------- Telling the sidebar what changed ----------
-let queued = false;
-function changed(save = true) {
-  if (save) store.save();
-  if (queued) return; queued = true;
-  setImmediate(() => { queued = false; if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); });
+let queued = null, lastSent = '';
+function changed(save = true) { if (save) store.save(); queued ||= setTimeout(push, 30); } // many small changes become one message
+function push() {
+  clearTimeout(queued); queued = null; if (!win || win.isDestroyed()) return;
+  const state = snapshot(), text = JSON.stringify(state); if (text !== lastSent) { lastSent = text; win.webContents.send('state', state); }
 }
-function snapshot() {
+function snapshot(all) { // long lists are sent only while their page is open
   const { t } = current(), nav = t && views.get(t.id)?.webContents.navigationHistory;
   return {
-    workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000 })) })),
+    workspaces: S().workspaces.map((w) => ({ ...w, bookmarks: w.bookmarks.length, tabs: w.tabs.map((t) => ({ ...t, icon: icons.get(t.id), error: errors.get(t.id), loading: loading.has(t.id), agent: Date.now() - (agentSeen.get(t.id) || 0) < 4000, asleep: !!t.url && !views.has(t.id) })) })),
     colors: COLORS, activeWorkspace: S().activeWorkspace, compact: S().compact, assistant: S().assistant ? assistantWidth() : 0, remote: remote.state, canBack: !!nav?.canGoBack(), canForward: !!nav?.canGoForward(),
-    agents: S().agents.map(({ keyHash, ...a }) => a), activity: store.activity.slice(0, 200),
-    ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: downloads.all.slice(0, 100), version: app.getVersion(), update: updater.state,
+    agents: S().agents.map(({ keyHash, ...a }) => a), activity: all || panel === 'activity' ? store.activity.slice(0, 200) : [], motion: motion(),
+    ...pageExtras(t), note, settings: { ...S().settings, downloadDir: downloads.dir() }, extensions: extensions.list(), downloads: all || panel === 'downloads' ? downloads.all.slice(0, 100) : [], version: app.getVersion(), update: updater.state,
     approvals: [...approvals.values()].map(({ id, agent, what }) => ({ id, agent, what })), serverError, port: PORT
   };
 }
@@ -75,8 +76,9 @@ function sessionFor(wid) {
       let origin; try { origin = new URL(d.requestingUrl || wc.getURL()).origin; } catch { return done(false); }
       if (!asked.has(origin + p)) {
         const r = await dialog.showMessageBox(win, { message: `${origin} wants to ${NAMES[p]}.`, detail: `Workspace: ${wsOf(wid)?.name}`, buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1 });
-        asked.set(origin + p, r.response === 0);
+        asked.set(origin + p, r.response === 0); if (p === 'notifications' && !r.response) notifies.add(wid + origin);
       }
+      if (p === 'media' && asked.get(origin + p)) calls.add(wc.id);
       done(asked.get(origin + p));
     });
   }
@@ -85,7 +87,7 @@ function sessionFor(wid) {
 const browser = {
   createWorkspace(name) {
     const w = store.newWorkspace(name, COLORS[S().workspaces.length % COLORS.length]);
-    S().workspaces.push(w); extensions.attach(w.id); changed(); return w;
+    S().workspaces.push(w); changed(); return w;
   },
   renameWorkspace(wid, name) { const w = wsOf(wid); if (w && name.trim()) { w.name = name.trim(); changed(); } },
   async deleteWorkspace(wid) {
@@ -96,14 +98,14 @@ const browser = {
     for (const a of S().agents) { delete a.grants.workspaces[wid]; for (const t of w.tabs) delete a.grants.tabs[t.id]; }
     if (S().activeWorkspace === wid) S().activeWorkspace = S().workspaces[0].id;
     store.dropHistory(wid); passwords.dropWorkspace(wid); downloads.dropWorkspace(wid);
-    for (const x of S().extensions) if (x.on.includes(wid)) { sessionFor(wid).extensions.removeExtension(x.id); x.on = x.on.filter((i) => i !== wid); }
+    for (const x of S().extensions) if (x.on.includes(wid)) { if (extensions.host(wid)) sessionFor(wid).extensions.removeExtension(x.id); x.on = x.on.filter((i) => i !== wid); }
     show(); changed();
     const s = sessionFor(wid); await s.clearStorageData(); await s.clearCache(); await s.clearAuthCache();
   },
   openTab(wid, url = '', { focus = true } = {}) {
     const w = wsOf(wid), t = { id: id('tab'), url, title: url ? '' : 'New tab' };
     w.tabs.push(t); if (focus || !w.activeTab) w.activeTab = t.id;
-    if (url) { const v = ensureView(t.id); load(v.webContents, url); }
+    if (url) { const v = ensureView(t.id); load(v.webContents, url, w.id); }
     show(); changed(); return t;
   },
   closeTab(tid) {
@@ -114,13 +116,13 @@ const browser = {
     show(); changed();
   },
   navigate(tid, url) {
-    const { t } = findTab(tid); if (!t || !loadable(url)) return;
-    const v = ensureView(tid); errors.delete(tid); t.url = url; load(v.webContents, url); show(); changed();
+    const { w, t } = findTab(tid); if (!t || !loadable(url)) return;
+    const v = ensureView(tid); errors.delete(tid); t.url = url; frozen.delete(tid); load(v.webContents, url, w.id); show(); changed();
   },
   back(tid) { const wc = views.get(tid)?.webContents; if (wc) step(wc, -1); },
   async contents(tid) {
     const { t } = findTab(tid); if (!t?.url) throw new Error('This tab is empty. Use navigate first.');
-    if (!views.has(tid)) { load(ensureView(tid).webContents, t.url); await this.settled(tid); }
+    if (!views.has(tid)) { wake(tid); await this.settled(tid); }
     return views.get(tid).webContents;
   },
   async picture(wc) {
@@ -138,7 +140,7 @@ const browser = {
   },
   // Wait for loading to finish, but never longer than 20 seconds.
   async settled(tid, pause = 250) {
-    await new Promise((r) => setTimeout(r, pause));
+    const { w } = findTab(tid); if (w) await extensions.attach(w.id); await new Promise((r) => setTimeout(r, pause));
     for (let i = 0; i < 200 && views.get(tid)?.webContents.isLoadingMainFrame(); i++) await new Promise((r) => setTimeout(r, 100));
   },
   markAgent(tid) { agentSeen.set(tid, Date.now()); changed(false); setTimeout(() => changed(false), 4100); }
@@ -148,26 +150,34 @@ const browser = {
 // so WhatsApp alone gets the name of the Chromium engine. Google sign-in and every other site still see WorkBro.
 const PLAIN = (ua) => ua.replace(/ (?:workbro|electron)\/\S+/gi, '');
 const nameFor = (url) => { let h = ''; try { h = new URL(url).hostname; } catch {} return /(^|\.)whatsapp\.com$/.test(h) ? PLAIN(app.userAgentFallback) : app.userAgentFallback; };
-function load(wc, url) { wc.setUserAgent(nameFor(url)); return wc.loadURL(url).catch(() => {}); }
+async function load(wc, url, wid) { // with wid: wait until that workspace's extensions are running
+  if (wid) await extensions.attach(wid); if (wc.isDestroyed()) return;
+  wc.setUserAgent(nameFor(url)); return wc.loadURL(url).catch(() => {});
+}
 function step(wc, by) { const h = wc.navigationHistory, e = h.canGoToOffset(by) && h.getEntryAtIndex(h.getActiveIndex() + by); if (e) { wc.setUserAgent(nameFor(e.url)); h.goToOffset(by); } }
 
 // ---------- Tabs ----------
 const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
 // Small icons are remembered, so saved tabs show them before they load.
 const saveIcons = () => store.queue('icons.json', () => Object.fromEntries([...icons].filter(([, d]) => d.length < 60000)));
-const setIcon = (tid, d) => { if (!findTab(tid).t) return; icons.set(tid, d); saveIcons(); };
+const setIcon = (tid, d) => {
+  if (!findTab(tid).t) return; let img; try { img = nativeImage.createFromDataURL(d); } catch {}
+  if (img && !img.isEmpty()) { if (img.getSize().width > 32) d = img.resize({ width: 32, quality: 'best' }).toDataURL(); } else if (d.length > 100000) return; // SVG and ICO files stay as they are
+  icons.set(tid, d); saveIcons();
+};
 const dropIcon = (tid) => { if (icons.delete(tid)) saveIcons(); };
 function ensureView(tid) {
   if (views.has(tid)) return views.get(tid);
   const { w } = findTab(tid), sess = sessionFor(w.id);
   const v = new WebContentsView({ webPreferences: { session: sess, preload: path.join(__dirname, 'tab-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  const wc = v.webContents; views.set(tid, v); extensions.host(w.id)?.addTab(wc, win);
-  v.setVisible(false); v.setBorderRadius(10); win.contentView.addChildView(v); v.setBounds(area());
+  const wc = v.webContents; views.set(tid, v); lastUsed.set(tid, Date.now()); extensions.attach(w.id); extensions.host(w.id)?.addTab(wc, win);
+  v.setVisible(false); v.setBorderRadius(10); win.contentView.addChildView(v, 0); place(v, area());
   let iconHost = host(findTab(tid).t.url); // keep the icon while staying on the same site, so it doesn't flicker
   const upd = (o) => { const { t } = findTab(tid); if (t) { Object.assign(t, o); changed(); } };
-  const visited = () => { const u = wc.getURL(); if (loadable(u) && !safeUrl(u)) return upd({ url: u }); if (!safeUrl(u)) return; upd({ url: u }); store.addHistory(w.id, u, wc.getTitle()); };
+  const visited = () => { const u = wc.getURL(); if (loadable(u) && !safeUrl(u)) return upd({ url: u }); if (!safeUrl(u)) return; upd({ url: u }); if (waking.delete(tid)) return; store.addHistory(w.id, u, wc.getTitle()); };
   wc.on('found-in-page', (e, r) => { if (find?.tab === tid && r.finalUpdate) { find.at = r.activeMatchOrdinal; find.count = r.matches; changed(false); } });
-  wc.on('did-navigate', () => { loginForms.delete(tid); if (find?.tab === tid) find = null; if (host(wc.getURL()) !== iconHost) { iconHost = host(wc.getURL()); dropIcon(tid); } if (safeUrl(wc.getURL()) && errors.delete(tid)) show(); visited(); });
+  wc.on('before-input-event', (e, k) => { if (k.type === 'keyDown' && (k.key.length === 1 || k.key === 'Backspace') && !k.control && !k.meta && !k.alt) typed.add(tid); });
+  wc.on('did-navigate', () => { typed.delete(tid); calls.delete(wc.id); loginForms.delete(tid); if (find?.tab === tid) find = null; if (host(wc.getURL()) !== iconHost) { iconHost = host(wc.getURL()); dropIcon(tid); } if (safeUrl(wc.getURL()) && errors.delete(tid)) show(); visited(); });
   wc.on('dom-ready', () => storeButton(tid));
   wc.on('did-navigate-in-page', (e, u, main) => { if (main) { visited(); storeButton(tid); } });
   wc.on('page-title-updated', (e, title) => { upd({ title }); const h = store.history(w.id)[0]; if (h?.url === wc.getURL()) h.title = title; });
@@ -207,7 +217,7 @@ function popups(wc, wid) {
     const to = wid ?? S().activeWorkspace; if (safeUrl(url) && wsOf(to)) browser.openTab(to, url, { focus: disposition !== 'background-tab' });
     return { action: 'deny' };
   });
-  wc.on('did-create-window', (child) => popups(child.webContents, wid));
+  wc.on('did-create-window', (child) => { openers.set(wc.id, (openers.get(wc.id) || 0) + 1); child.on('closed', () => openers.set(wc.id, openers.get(wc.id) - 1)); popups(child.webContents, wid); });
 }
 // The Chrome Web Store only offers its own button to browsers it knows, so WorkBro puts one on the page.
 const inStore = (u) => (/^https:\/\/chromewebstore\.google\.com\/detail\//.test(u || '') ? storeId(u) : null);
@@ -221,9 +231,72 @@ async function installFrom(link, w) {
   try { return await attempt(() => extensions.install(win, w.id, w.name, link), (ok) => ok && `Extension added to ${w.name}. Reload open pages to use it.`); } finally { installing = false; storeButtons(); }
 }
 const storeButtons = () => { for (const tid of views.keys()) storeButton(tid); };
-function dropView(tid) {
-  const v = views.get(tid); views.delete(tid); loginForms.delete(tid); dropIcon(tid); errors.delete(tid); loading.delete(tid);
-  if (v) { win.contentView.removeChildView(v); v.webContents.close(); }
+function dropView(tid) { closeView(tid); for (const m of [frozen, lastUsed]) m.delete(tid); dropIcon(tid); errors.delete(tid); }
+function closeView(tid) {
+  const v = views.get(tid); views.delete(tid); for (const x of [loginForms, loading, typed, waking]) x.delete(tid);
+  if (v) { calls.delete(v.webContents.id); openers.delete(v.webContents.id); win.contentView.removeChildView(v); v.webContents.close(); }
+}
+
+// ---------- Sleeping tabs ----------
+// A sleeping tab gives its memory back. It keeps its place, its back button and its scroll position, and loads again when opened.
+const frozen = new Map(), lastUsed = new Map(), waking = new Set(), typed = new Set(), calls = new Set(), notifies = new Set(), openers = new Map();
+const MIN = 60000, within = (t, ms) => Date.now() - (t || 0) < ms;
+async function whyAwake(tid, asked) { // null means it is safe to sleep
+  const { w, t } = findTab(tid), v = views.get(tid); if (!t || !v) return 'It is already asleep.';
+  const wc = v.webContents, at = host(wc.getURL());
+  if (current().t?.id === tid) return 'You are looking at it.';
+  if (wc.isCurrentlyAudible()) return 'It is playing sound.';
+  if (calls.has(wc.id)) return 'It may be using your camera or microphone.';
+  if (wc.isLoadingMainFrame() || wc.isDevToolsOpened() || openers.get(wc.id) > 0) return 'It is busy.';
+  if (within(agentSeen.get(tid), asked ? MIN : 10 * MIN)) return 'An agent is using it.';
+  if (!asked && (t.awake || /(^|\.)whatsapp\.com$/.test(at) || notifies.has(w.id + 'https://' + at))) return 'It is kept awake.';
+  if (typed.has(tid) && at !== 'docs.google.com') return 'It has typing that may not be saved.'; // Google Docs saves by itself
+  const unsaved = await Promise.race([inPage(wc, 'unsaved').catch(() => false), new Promise((r) => setTimeout(() => r(true), 1500))]);
+  return unsaved ? 'It has typing that may not be saved.' : null;
+}
+async function sleepTab(tid, asked) {
+  const v = views.get(tid), why = await whyAwake(tid, asked); if (why || views.get(tid) !== v || current().t?.id === tid) return why || 'You are looking at it.';
+  const h = v.webContents.navigationHistory; frozen.set(tid, { entries: h.getAllEntries(), index: h.getActiveIndex() }); closeView(tid); changed(false); return null;
+}
+function wake(tid) {
+  const { w, t } = findTab(tid), old = frozen.get(tid), wc = ensureView(tid).webContents; frozen.delete(tid); waking.add(tid);
+  if (old?.entries[old.index]?.url !== t.url) return load(wc, t.url, w.id);
+  return extensions.attach(w.id).then(() => { if (wc.isDestroyed()) return; wc.setUserAgent(nameFor(t.url)); return wc.navigationHistory.restore(old).catch((e) => { if (!wc.isDestroyed() && !/ERR_ABORTED/.test(e.message)) return load(wc, t.url); }); });
+}
+// Every half minute: tabs unused for the chosen time go to sleep, oldest first. When the PC is short of memory, five minutes is enough.
+async function rest(everything) {
+  const now = current().t; if (now) lastUsed.set(now.id, Date.now());
+  const set = S().settings.sleepAfter, limit = (os.freemem() / os.totalmem() < 0.12 ? Math.min(set, 5) : set) * MIN; if (!set && !everything) return 0;
+  let n = 0; for (const tid of [...views.keys()].sort((a, b) => (lastUsed.get(a) || 0) - (lastUsed.get(b) || 0))) if ((everything || !within(Math.max(lastUsed.get(tid) || 0, agentSeen.get(tid) || 0), limit)) && !(await sleepTab(tid, false))) n++;
+  if (assistant && !S().assistant && !assistant.webContents.isCurrentlyAudible() && !within(assistantUsed, Math.max(limit, 30 * MIN)) && ![...agentSeen.values()].some((t) => within(t, 10 * MIN))) { assistantUrl = assistant.webContents.getURL(); win.contentView.removeChildView(assistant); assistant.webContents.close(); assistant = null; }
+  return n;
+}
+function memory() {
+  const all = app.getAppMetrics(), kb = (m) => m.memory.privateBytes ?? m.memory.workingSetSize, of = new Map(all.map((m) => [m.pid, kb(m)]));
+  return { total: all.reduce((n, m) => n + kb(m), 0), free: os.freemem(), installed: os.totalmem(),
+    tabs: S().workspaces.flatMap((w) => w.tabs.filter((t) => t.url).map((t) => ({ id: t.id, title: t.title || t.url, workspace: w.name, shown: current().t?.id === t.id, kb: views.has(t.id) ? of.get(views.get(t.id).webContents.getOSProcessId()) || 0 : null }))).sort((a, b) => (b.kb ?? -1) - (a.kb ?? -1)) };
+}
+
+// ---------- Layout and movement ----------
+const MOVE = 220; // the same time and curve as the sidebar in style.css
+const motion = () => S().settings.motion && !systemPreferences.getAnimationSettings().prefersReducedMotion;
+const spots = new WeakMap(), moving = new Map(); let ticker = null;
+// Views slide at a fixed size, so a page is laid out once and not again on every frame.
+function place(v, to, move) {
+  const old = spots.get(v), key = JSON.stringify(to); if (old?.key === key) return; spots.set(v, { key, to });
+  if (!move || !old) { moving.delete(v); return v.setBounds(to); }
+  const from = v.getBounds(), size = { width: Math.max(old.to.width, to.width), height: Math.max(old.to.height, to.height) };
+  v.setBounds({ x: from.x, y: from.y, ...size }); moving.set(v, { from, to, size, start: performance.now() });
+  ticker ||= setInterval(frame, 8);
+}
+function frame() {
+  for (const [v, m] of moving) {
+    if (v.webContents?.isDestroyed?.() !== false) { moving.delete(v); continue; }
+    const t = Math.min(1, (performance.now() - m.start) / MOVE), k = 1 - (1 - t) ** 2;
+    if (t < 1) { v.setBounds({ x: Math.round(m.from.x + (m.to.x - m.from.x) * k), y: Math.round(m.from.y + (m.to.y - m.from.y) * k), ...m.size }); continue; }
+    moving.delete(v); v.setBounds(m.to); if (v === assistant && !S().assistant) v.setVisible(false);
+  }
+  if (!moving.size) { clearInterval(ticker); ticker = null; }
 }
 const sideWidth = () => (S().compact ? RAIL : SIDEBAR);
 const assistantWidth = () => Math.round(Math.min(440, (win.getContentSize()[0] - sideWidth()) * 0.45));
@@ -232,26 +305,29 @@ function area() {
   return { x, y: topHeight, width: Math.max(100, w - x - GAP - right), height: Math.max(100, h - topHeight - GAP) };
 }
 // Claude's website beside the page, with one sign-in shared by all workspaces. Agents can't see or control it.
-function showAssistant() {
-  if (!S().assistant) { assistant?.setVisible(false); return; }
+function showAssistant(move) {
+  const [w] = win.getContentSize(), a = area(), size = { y: a.y, width: assistantWidth(), height: a.height }, off = { x: w, ...size };
+  if (!S().assistant) { if (assistant) { assistantUsed ||= Date.now(); place(assistant, off, move && assistant.getVisible()); if (!moving.has(assistant)) assistant.setVisible(false); } return; }
+  assistantUsed = 0;
   if (!assistant) {
     assistant = new WebContentsView({ webPreferences: { session: sessionFor('assistant'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const wc = assistant.webContents; assistant.setBorderRadius(10); win.contentView.addChildView(assistant); popups(wc, null);
     wc.on('will-navigate', (d) => { if (!safeUrl(d.url)) d.preventDefault(); });
     wc.on('context-menu', (e, p) => Menu.buildFromTemplate([...(p.isEditable ? [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }] : [{ role: 'copy', enabled: !!p.selectionText }]), { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]).popup());
-    wc.loadURL('https://claude.ai/new').catch(() => {});
+    wc.loadURL(assistantUrl).catch(() => {});
   }
-  const a = area(); assistant.setBounds({ x: a.x + a.width + GAP, y: a.y, width: assistantWidth(), height: a.height }); assistant.setVisible(true);
+  if (!assistant.getVisible() || !spots.get(assistant)) place(assistant, off);
+  assistant.setVisible(true); place(assistant, { ...size, x: a.x + a.width + GAP }, move);
 }
 // Web pages, plus pages that belong to an installed extension (such as its options).
 const loadable = (u) => safeUrl(u) || /^chrome-extension:\/\/[a-p]{32}\//.test(u || '');
 let shownTab;
-function show() {
-  const { t } = current();
-  if (t?.url && !views.has(t.id)) load(ensureView(t.id).webContents, t.url); // saved tabs load when first opened
-  if (t && views.has(t.id) && shownTab !== t.id) { shownTab = t.id; extensions.host(current().w.id)?.selectTab(views.get(t.id).webContents); }
-  for (const [tid, v] of views) { const on = tid === t?.id && !panel && !!t.url && !errors.has(tid); v.setBounds(area()); v.setVisible(on); }
-  showAssistant();
+function show(move) {
+  const { w, t } = current(), glide = move === true && motion();
+  if (t?.url && !views.has(t.id)) wake(t.id); // saved and sleeping tabs load when opened
+  if (t && views.has(t.id) && shownTab !== t.id) { lastUsed.set(shownTab, Date.now()); shownTab = t.id; extensions.host(w.id)?.selectTab(views.get(t.id).webContents); }
+  for (const [tid, v] of views) { const on = tid === t?.id && !panel && !!t.url && !errors.has(tid); if (on) place(v, area(), glide && v.getVisible()); if (v.getVisible() !== on) v.setVisible(on); }
+  showAssistant(glide);
 }
 function toUrl(text) {
   text = text.trim();
@@ -272,13 +348,17 @@ function askUser(agent, what) {
 
 // ---------- Commands from the sidebar ----------
 const focusAddress = () => { win.webContents.focus(); win.webContents.send('focus-address'); };
-const toggleCompact = () => { S().compact = !S().compact; show(); changed(); };
+const slide = () => { store.save(); push(); show(true); }; // the sidebar and the page start moving together
+const toggleCompact = () => { S().compact = !S().compact; slide(); };
 const selectWs = (wid) => { if (wsOf(wid)) { S().activeWorkspace = wid; show(); changed(); } };
 const newKey = (a) => { const k = 'wb_' + crypto.randomBytes(24).toString('hex'); a.keyHash = sha(k); return k; };
 // WorkBro.exe doubles as the Node runtime for the connector, so agents need nothing else installed.
 const config = (a, key) => ({ mcpServers: { workbro: { command: process.execPath, args: [path.join(__dirname, 'mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', WORKBRO_KEY: key, ...(PORT !== 47821 && { WORKBRO_PORT: String(PORT) }) } } } });
 const commands = {
-  state: () => snapshot(),
+  state: () => snapshot(true),
+  memory,
+  sleepTab: async (tid) => { const why = await sleepTab(tid, true); if (why) notice(`This tab stays awake. ${why}`); return !why; },
+  freeMemory: async () => { const before = memory().total, n = await rest(true); await new Promise((r) => setTimeout(r, 1200)); notice(n ? `${n} ${n === 1 ? 'tab' : 'tabs'} put to sleep, about ${Math.max(0, Math.round((before - memory().total) / 1024))} MB freed` : 'Nothing to put to sleep right now'); return n; },
   selectWorkspace: selectWs,
   createWorkspace: (name) => { const w = browser.createWorkspace(String(name || 'New workspace').slice(0, 60)); selectWs(w.id); },
   renameWorkspace: (wid, name) => browser.renameWorkspace(wid, String(name).slice(0, 60)),
@@ -308,6 +388,7 @@ const commands = {
   tabMenu: (tid) => {
     const { w, t } = findTab(tid); if (!t) return;
     Menu.buildFromTemplate([{ label: t.title || t.url || 'New tab', enabled: false }, { type: 'separator' }, { label: 'Reload', enabled: !!t.url, click: () => { commands.selectTab(tid); commands.reload(); } }, { label: 'Duplicate', enabled: safeUrl(t.url), click: () => browser.openTab(w.id, t.url) },
+      { type: 'separator' }, { label: 'Put to sleep', enabled: views.has(tid) && current().t?.id !== tid, click: () => commands.sleepTab(tid) }, { label: 'Keep awake', type: 'checkbox', checked: !!t.awake, click: () => { t.awake = !t.awake; changed(); } },
       { type: 'separator' }, { label: 'Close tab', click: () => browser.closeTab(tid) }, { label: 'Close other tabs', enabled: w.tabs.length > 1, click: () => { for (const x of w.tabs.filter((x) => x.id !== tid)) browser.closeTab(x.id); } }]).popup({ window: win });
   },
   go: (text) => { if (!String(text).trim()) return; const { w, t } = current(), u = toUrl(String(text)); if (t) browser.navigate(t.id, u); else browser.openTab(w.id, u); views.get(current().t.id)?.webContents.focus(); },
@@ -315,8 +396,8 @@ const commands = {
   forward: () => { const { t } = current(), wc = t && views.get(t.id)?.webContents; if (wc) step(wc, 1); },
   reload: () => { const { t } = current(); if (!t?.url) return; if (errors.has(t.id)) browser.navigate(t.id, t.url); else views.get(t.id)?.webContents.reload(); },
   compact: toggleCompact,
-  top: (h) => { h = Math.round(h); if (h >= 40 && h <= 600 && h !== topHeight) { topHeight = h; show(); } },
-  assistant: (page) => { const go = page === 'connectors'; S().assistant = go || !S().assistant; show(); if (go) assistant.webContents.loadURL('https://claude.ai/customize/connectors').catch(() => {}); changed(); },
+  top: (h) => { h = Math.round(h); if (h >= 40 && h <= 600 && h !== topHeight) { topHeight = h; show(true); } },
+  assistant: (page) => { const go = page === 'connectors'; S().assistant = go || !S().assistant; slide(); if (go) assistant.webContents.loadURL('https://claude.ai/customize/connectors').catch(() => {}); changed(); },
   remote: async (on) => {
     if (!on) return remote.stop();
     const r = await dialog.showMessageBox(win, { type: 'question', message: 'Turn on the web connection?', buttons: ['Turn on', 'Cancel'], defaultId: 1, cancelId: 1,
@@ -347,7 +428,7 @@ const commands = {
   set: (key, value) => {
     const s = S().settings;
     if (key === 'search' && SEARCH[value]) s.search = value; else if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) nativeTheme.themeSource = s.theme = value;
-    else if (['askDownload', 'savePasswords', 'agentShow'].includes(key)) s[key] = value === true; changed();
+    else if (['askDownload', 'savePasswords', 'agentShow', 'motion'].includes(key)) s[key] = value === true; else if (key === 'sleepAfter' && [0, 15, 30, 60, 120].includes(Number(value))) s.sleepAfter = Number(value); changed();
   },
   chooseDownloadDir: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: downloads.dir() }); if (!r.canceled) { S().settings.downloadDir = r.filePaths[0]; changed(); } },
   clearData: async (what) => {
@@ -377,7 +458,7 @@ const commands = {
     const { w, t } = current(), frame = t && views.get(t.id)?.webContents.mainFrame, e = passwords.all.find((e) => e.id === i && e.ws === w.id);
     if (frame && e && new URL(frame.url).origin === e.origin) { frame.send('fill-login', { origin: e.origin, username: e.username, password: passwords.open(e) }); views.get(t.id).webContents.focus(); }
   },
-  panel: (open) => { panel = !!open; show(); },
+  panel: (name) => { panel = typeof name === 'string' ? name : false; show(); return snapshot(); },
   history: (wid, q = '') => store.history(wid).filter((h) => (h.url + h.title).toLowerCase().includes(String(q).toLowerCase())).slice(0, 300),
   clearHistory: (wid) => store.clearHistory(wid),
   addAgent: (name) => { const a = { id: id('agent'), name: String(name || 'Claude').slice(0, 40), grants: { environment: 'none', workspaces: {}, tabs: {} } }; const k = newKey(a); S().agents.push(a); changed(); return config(a, k); },
@@ -414,7 +495,7 @@ function template() {
     I('Full screen', 'F11', () => win.setFullScreen(!win.isFullScreen())), sep,
     P('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'), I('Bookmark this page', 'CmdOrCtrl+D', commands.bookmark), P('History', 'history', 'CmdOrCtrl+H'), P('Downloads', 'downloads', 'CmdOrCtrl+J'), P('Extensions', 'extensions'), P('Passwords', 'passwords'), sep,
     P('Clear browsing data', 'settings', 'CmdOrCtrl+Shift+Delete'), I('Print', 'CmdOrCtrl+P', () => wc()?.print({}, () => {})), I('Screenshot', 'CmdOrCtrl+Shift+S', () => attempt(screenshot)), I('Find on page', 'CmdOrCtrl+F', () => { win.webContents.focus(); win.webContents.send('open-find'); }),
-    { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), P('Import from another browser', 'import'), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity')] }, sep,
+    { label: 'More tools', submenu: [I('Save page as…', 'CmdOrCtrl+S', () => wc() && savePage(wc())), P('Import from another browser', 'import'), I('Page tools', 'F12', () => wc()?.toggleDevTools()), P('Agent activity', 'activity'), P('Performance', 'performance', 'Shift+Escape')] }, sep,
     P('This workspace', 'workspace'), P('Agents', 'agents'), I('Claude panel', 'CmdOrCtrl+Shift+L', () => commands.assistant()), P('Settings', 'settings', 'CmdOrCtrl+,'), I('Check for updates', undefined, () => { openPanel('settings'); updater.check(); }), sep, { role: 'quit', label: 'Close WorkBro' }
   ];
 }
@@ -453,15 +534,14 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   for (const [name, fn] of Object.entries(commands)) ipcMain.handle(name, (e, ...a) => { if (e.sender !== win.webContents) throw new Error('Not allowed'); return fn(...a); });
-  win.on('resize', show); win.on('closed', () => { win = null; store.flush(); app.quit(); });
+  win.on('resize', () => show()); setInterval(() => rest().catch(() => {}), 30000); win.on('closed', () => { win = null; store.flush(true); app.quit(); });
   shortcuts();
   api = createApi({ store, browser, askUser, changed: () => changed(false) });
   try { await api.start(PORT); }
   catch (e) { serverError = e.code === 'EADDRINUSE' ? `Port ${PORT} is already used by another program, so agents can't connect.` : e.message; }
-  await Promise.all(S().workspaces.map((w) => extensions.attach(w.id)));
   if (!S().whatsappReset) { // earlier versions may have stored WhatsApp's "update Chrome" page
     await Promise.all(S().workspaces.map((w) => sessionFor(w.id).clearStorageData({ origin: 'https://web.whatsapp.com', storages: ['serviceworkers', 'cachestorage'] }).catch(() => {}))); S().whatsappReset = true; store.save();
   }
   await win.loadFile(path.join(__dirname, '../ui/index.html')); show(); changed(false);
 });
-app.on('before-quit', () => { remote?.child?.kill(); store?.flush(); });
+app.on('before-quit', () => { remote?.child?.kill(); store?.flush(true); });

@@ -18,23 +18,43 @@ const when = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'num
 let finding = null; const was = {};
 // Rebuild a part of the sidebar only when its data changed.
 function same(sel, data, build) { const k = JSON.stringify(data ?? null); if (was[sel] !== k) { was[sel] = k; $(sel).replaceChildren(...build(data).filter(Boolean)); } }
+// Movement, unless it is switched off here or in Windows.
+const EASE = 'cubic-bezier(.5,1,.89,1)';
+const move = (el, frames, ms = 180) => S.motion ? el.animate(frames, { duration: ms, easing: EASE }).finished.catch(() => {}) : Promise.resolve();
+// Each tab keeps its own row, and only the rows that changed are touched.
+const rows = new Map(); let shownWs;
+function makeRow(id) {
+  const ico = h('span', { className: 'ico' }), text = h('span', { className: 't' }), button = h('button', { className: 'open', onclick: () => { close(); call('selectTab', id); } }, ico, text);
+  const el = h('div', { className: 'row tab', role: 'listitem', onauxclick: (e) => e.button === 1 && call('closeTab', id), oncontextmenu: (e) => { e.preventDefault(); call('tabMenu', id); } }, button, h('button', { className: 'x', title: 'Close tab', onclick: () => call('closeTab', id) }, svg('x')));
+  return { el, ico, text, button, key: '' };
+}
+function drawTabs(w) {
+  const box = $('#tabs'), turn = shownWs !== w.id, before = S.workspaces.findIndex((x) => x.id === shownWs), now = S.workspaces.indexOf(w); shownWs = w.id;
+  if (turn) { rows.clear(); box.replaceChildren(); }
+  const open = new Set(w.tabs.map((t) => t.id));
+  for (const [id, r] of rows) if (!open.has(id)) { rows.delete(id); r.el.inert = true; r.el.classList.add('gone'); move(r.el, [{ height: '34px', opacity: 1 }, { height: '0px', opacity: 0 }]).then(() => r.el.remove()); }
+  for (const t of w.tabs) {
+    let r = rows.get(t.id); if (!r) { rows.set(t.id, r = makeRow(t.id)); box.append(r.el); if (!turn) { move(r.el, [{ height: '0px', opacity: 0 }, { height: '34px', opacity: 1 }]); r.el.scrollIntoView({ block: 'nearest' }); } }
+    const name = title(t), key = JSON.stringify([name, t.icon, t.id === w.activeTab, t.agent, t.loading, t.asleep, letter(t)]); if (r.key === key) continue; r.key = key;
+    r.el.className = `row tab${t.id === w.activeTab ? ' on' : ''}${t.agent ? ' agent' : ''}${t.loading ? ' loading' : ''}${t.asleep ? ' asleep' : ''}`;
+    r.text.textContent = name; r.button.title = t.asleep ? `${name} (sleeping)` : name; r.button.setAttribute('aria-label', name); r.ico.replaceChildren(t.icon ? h('img', { src: t.icon, alt: '' }) : h('span', { className: 'letter' }, letter(t)));
+  }
+  if (turn && before >= 0) move(box, [{ opacity: 0, transform: `translateX(${now > before ? 14 : -14}px)` }, { opacity: 1, transform: 'none' }]);
+}
 function draw(s) {
   S = s; const w = ws(), t = tab();
-  document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact);
+  document.documentElement.style.setProperty('--ws', w.color); document.body.classList.toggle('compact', S.compact); document.body.classList.toggle('still', !S.motion); document.body.classList.toggle('web', !panel && !!t?.url && !t.error);
   document.documentElement.style.setProperty('--assist', S.assistant ? S.assistant + 8 + 'px' : '0px'); $('#assistant').classList.toggle('on', !!S.assistant);
   $(S.compact ? '#topnote' : '#sidenote').append($('#note'));
   $('#compact').title = S.compact ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
   $('#back').disabled = !S.canBack; $('#forward').disabled = !S.canForward;
   if (document.activeElement !== $('#address')) $('#address').value = t?.url || '';
   if (document.activeElement !== $('#wsname')) $('#wsname').value = w.name;
-  const top = $('#tabs').scrollTop;
-  $('#tabs').replaceChildren(...w.tabs.map((t) => h('div', { className: `row tab${t.id === w.activeTab ? ' on' : ''}${t.agent ? ' agent' : ''}${t.loading ? ' loading' : ''}`, role: 'listitem', onauxclick: (e) => e.button === 1 && call('closeTab', t.id), oncontextmenu: (e) => { e.preventDefault(); call('tabMenu', t.id); } },
-    h('button', { className: 'open', title: title(t), 'aria-label': title(t), onclick: () => { close(); call('selectTab', t.id); } }, h('span', { className: 'ico' }, t.icon ? h('img', { src: t.icon, alt: '' }) : h('span', { className: 'letter' }, letter(t))), h('span', { className: 't' }, title(t))),
-    h('button', { className: 'x', title: 'Close tab', onclick: () => call('closeTab', t.id) }, svg('x')))));
-  $('#tabs').scrollTop = top;
-  $('#wsicon').replaceChildren(badge(w));
-  $('#switcher').replaceChildren(...S.workspaces.map((x) => { const b = h('button', { title: `${x.name} (right-click to change its icon)`, 'aria-label': x.name, className: x.id === w.id ? 'on' : '', onclick: () => call('selectWorkspace', x.id), oncontextmenu: (e) => { e.preventDefault(); call('workspaceMenu', x.id); } }, badge(x)); b.style.setProperty('--c', x.color); return b; }),
-    h('button', { title: 'New workspace', onclick: async () => { close(); await call('createWorkspace', 'New workspace'); open('workspace'); setTimeout(() => $('.panel input')?.select(), 80); } }, svg('plus')));
+  drawTabs(w);
+  same('#wsicon', [w.icon, w.name.slice(0, 2)], () => [badge(w)]);
+  same('#switcher', S.workspaces.map((x) => [x.id, x.name, x.icon, x.color]), () => [...S.workspaces.map((x) => { const b = h('button', { title: `${x.name} (right-click to change its icon)`, 'aria-label': x.name, onclick: () => call('selectWorkspace', x.id), oncontextmenu: (e) => { e.preventDefault(); call('workspaceMenu', x.id); } }, badge(x)); b.dataset.ws = x.id; b.style.setProperty('--c', x.color); return b; }),
+    h('button', { title: 'New workspace', onclick: async () => { close(); await call('createWorkspace', 'New workspace'); await open('workspace'); $('.panel input')?.select(); } }, svg('plus'))]);
+  for (const b of $('#switcher').children) b.classList.toggle('on', b.dataset.ws === w.id);
   $('#star').classList.toggle('on', S.bookmarked); $('#star').hidden = !t?.url;
   $('#findcount').textContent = S.find ? `${S.find.at} of ${S.find.count}` : '';
   if (finding && finding !== t?.id) { finding = null; $('#find').hidden = true; }
@@ -50,7 +70,6 @@ function draw(s) {
     $('#approvals').replaceChildren(...S.approvals.map((a) => h('div', { className: 'approval' }, h('strong', {}, `${a.agent} is asking to:`), h('p', {}, a.what),
       h('button', { className: 'btn main', onclick: () => call('approve', a.id, true) }, 'Allow once'), ' ', h('button', { className: 'btn', onclick: () => call('approve', a.id, false) }, 'Deny')))); }
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
-  requestAnimationFrame(fit);
   // Redraw the main area only when what it shows has changed, so typing there isn't interrupted.
   const key = JSON.stringify([panel, w.id, w.name, !panel && t?.id, !panel && !t?.url, !panel && t?.error, panel === 'agents' && [S.agents, S.workspaces.map((w) => [w.name, w.tabs.map((t) => [t.id, t.title])]), fresh, S.remote], panel === 'activity' && S.activity[0], panel === 'bookmarks' && w.bookmarks, panel === 'workspace' && [w.icon, w.color], panel === 'downloads' && S.downloads, panel === 'extensions' && [S.extensions, S.workspaces.map((x) => [x.id, x.name])], panel === 'settings' && [S.settings, S.update], S.serverError]);
   if (key !== drawn) { drawn = key; main(); }
@@ -58,13 +77,14 @@ function draw(s) {
 // The page sits below the toolbar, which grows when it shows a question.
 const fit = () => call('top', $('#top').getBoundingClientRect().height);
 new ResizeObserver(fit).observe($('#top'));
+let lastView;
 function main() {
-  const m = $('#main'), y = m.scrollTop;
+  const m = $('#main'), y = m.scrollTop, view = [panel, ws().id, tab()?.id].join(), fresh = view !== lastView; lastView = view;
   if (panel) m.replaceChildren(panels[panel]());
   else if (!tab()?.url) m.replaceChildren(h('div', { className: 'start' }, h('h1', {}, ws().name), h('input', { placeholder: 'Search or enter address', 'aria-label': 'Search', onkeydown: (e) => e.key === 'Enter' && call('go', e.target.value) }), h('p', {}, 'Logins, history and cache stay inside this workspace.'), ws().bookmarks ? null : h('button', { className: 'btn', onclick: () => open('import') }, 'Import from Edge or Chrome')));
   else if (tab().error) m.replaceChildren(h('div', { className: 'start' }, h('h1', {}, "This page didn't open"), h('p', {}, tab().url), h('p', {}, tab().error), h('button', { className: 'btn main', onclick: () => call('reload') }, 'Try again')));
   else m.replaceChildren();
-  m.scrollTop = y;
+  m.scrollTop = fresh ? 0 : y; if (fresh && m.firstChild) move(m.firstChild, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }]);
 }
 const updateText = (u) => ({ idle: 'WorkBro looks for updates by itself.', off: 'Updates work in the installed Windows app.', checking: 'Checking…', latest: 'You have the latest version.', available: `WorkBro ${u.version} is available.`, downloading: `Downloading WorkBro ${u.version}: ${u.percent}%`, ready: `WorkBro ${u.version} is ready. Your tabs will come back after the restart.`, error: u.message })[u.step];
 const updateButton = (u) => u.step === 'available' ? h('button', { className: 'btn main', onclick: () => call('update', 'download') }, 'Update now') : u.step === 'ready' ? h('button', { className: 'btn main', onclick: () => call('update', 'install') }, 'Restart and update') : ['off', 'checking', 'downloading'].includes(u.step) ? '' : h('button', { className: 'btn', onclick: () => call('update', 'check') }, 'Check for updates');
@@ -109,6 +129,14 @@ const panels = {
     fill('');
     return h('div', { className: 'panel' }, h('h1', {}, `History in ${ws().name}`), h('p', {}, 'Other workspaces keep their own history.'),
       h('div', { className: 'head' }, h('input', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: (e) => fill(e.target.value) }), h('button', { className: 'btn', onclick: async () => { await call('clearHistory', id); fill(''); } }, 'Clear history')), list);
+  },
+  performance() {
+    const sum = h('p', {}, 'Measuring…'), list = h('div'), mb = (kb) => `${Math.round(kb / 1024).toLocaleString()} MB`;
+    const fill = async () => { const m = await call('memory'); sum.textContent = `WorkBro is using ${mb(m.total)}. Your PC has ${(m.free / 2 ** 30).toFixed(1)} GB free of ${(m.installed / 2 ** 30).toFixed(0)} GB.`;
+      list.replaceChildren(...m.tabs.map((t) => h('div', { className: 'set' }, h('div', {}, t.title, h('small', {}, t.workspace)), h('span', {}, t.kb === null ? 'Sleeping' : mb(t.kb)), t.kb === null || t.shown ? '' : h('button', { className: 'btn', onclick: async () => { await call('sleepTab', t.id); fill(); } }, 'Put to sleep')))); };
+    fill(); const timer = setInterval(() => list.isConnected && !document.hidden ? fill() : list.isConnected || clearInterval(timer), 3000);
+    return h('div', { className: 'panel' }, h('h1', {}, 'Performance'), sum, h('div', { className: 'head' }, h('button', { className: 'btn main', onclick: async () => { await call('freeMemory'); fill(); } }, 'Free up memory now'), h('button', { className: 'btn', onclick: () => open('settings') }, 'Sleep settings')), list,
+      h('p', { style: 'margin-top:18px' }, 'Tabs from the same website can share memory, so their numbers may overlap.'));
   },
   workspace() {
     const w = ws(), set = (o) => call('styleWorkspace', w.id, o), big = h('div', { className: 'bigicon' }, badge(w)); big.style.background = w.color;
@@ -167,15 +195,17 @@ const panels = {
       row('Updates', updateText(S.update), updateButton(S.update)),
       row('Search engine', 'Used when you type words in the address bar', choose('search', { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' })),
       row('Appearance', '', choose('theme', { system: 'Same as Windows', light: 'Light', dark: 'Dark' })),
+      row('Put unused tabs to sleep', 'Frees memory. Tabs playing sound, in a call, used by an agent or holding unsaved typing stay awake, and so does WhatsApp.', choose('sleepAfter', { 15: 'After 15 minutes', 30: 'After 30 minutes', 60: 'After 1 hour', 120: 'After 2 hours', 0: 'Never' })),
+      row(check('Smooth animations', s.motion, (on) => call('set', 'motion', on)), ''),
       row('Download folder', s.downloadDir, h('button', { className: 'btn', onclick: () => call('chooseDownloadDir') }, 'Change')),
       row(check('Ask where to save each download', s.askDownload, (on) => call('set', 'askDownload', on)), ''), row(check('Let agents bring tabs to the front', s.agentShow, (on) => call('set', 'agentShow', on)), ''), row(check('Offer to save passwords', s.savePasswords, (on) => call('set', 'savePasswords', on)), ''),
       h('h2', { className: 'sec' }, `Clear browsing data in ${ws().name}`), h('div', { className: 'checks' }, check('History', true, (on) => { what.history = on; }), check('Cached files', true, (on) => { what.cache = on; }), check('Cookies and site data (signs you out)', false, (on) => { what.cookies = on; })), h('p', { style: 'margin-top:12px' }, h('button', { className: 'btn', onclick: () => call('clearData', what) }, 'Clear data…')),
-      h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history', 'import'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
+      h('h2', { className: 'sec' }, 'More'), h('div', { className: 'form' }, ...['agents', 'extensions', 'passwords', 'bookmarks', 'downloads', 'history', 'import', 'performance'].map((p) => h('button', { className: 'btn', onclick: () => open(p) }, p[0].toUpperCase() + p.slice(1)))));
   },
   activity: () => h('div', { className: 'panel' }, h('h1', {}, 'Agent activity'), h('p', {}, 'Everything agents did or tried to do.'),
     ...(S.activity.length ? S.activity.map((x) => h('div', { className: 'item' }, h('time', {}, when(x.time)), h('div', {}, `${x.agent}: ${x.action.replace(/_/g, ' ')}`, x.workspace ? ` in ${x.workspace}` : '', x.detail ? h('small', {}, x.detail) : null, x.ok ? null : h('small', { className: 'bad' }, x.error)))) : [h('p', {}, 'No agent has connected yet.')]))
 };
-function open(p) { panel = p; call('panel', true); draw(S); }
+async function open(p) { panel = p; const s = await call('panel', p); if (panel === p) draw(s); }
 function openFind() { if (!tab()?.url) return; close(); finding = tab().id; $('#find').hidden = false; $('#findtext').focus(); $('#findtext').select(); }
 function closeFind() { finding = null; $('#find').hidden = true; call('find', ''); }
 function close() { if (!panel) return; panel = null; fresh = null; call('panel', false); draw(S); }

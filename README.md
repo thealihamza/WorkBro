@@ -48,8 +48,13 @@ Open the **⋯** menu for bookmarks, history, downloads, extensions, passwords, 
 
 **Passwords** are encrypted with Windows' own protection for your Windows account.
 
+## Memory and speed
+Tabs you haven't used for 30 minutes go to sleep and give their memory back. They keep their place and back button, and load again when you open them. Tabs playing sound, in a call, used by an agent or holding unsaved typing stay awake, and so does WhatsApp. Right-click a tab to keep it awake or put it to sleep, and choose the time in Settings. **⋯ > More tools > Performance** shows what each tab uses. When the PC runs low on memory, tabs sleep sooner.
+
+Animations follow the Windows animation setting and can be switched off in Settings.
+
 ## Shortcuts
-Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, Ctrl+Shift+L Claude panel, F12 page tools
+Ctrl+T new tab, Ctrl+W close, Ctrl+N new workspace, Ctrl+L address, Ctrl+B sidebar, Ctrl+1 to 9 workspaces, Ctrl+Tab next tab, Ctrl+D bookmark, Ctrl+F find, Ctrl+J downloads, Ctrl+H history, Ctrl+Shift+L Claude panel, Shift+Esc performance, F12 page tools
 
 ## Not included yet
 Setting WorkBro as the Windows default browser, private windows, split screen, translate, sync. Google may refuse sign-in, because it blocks apps built on Electron.

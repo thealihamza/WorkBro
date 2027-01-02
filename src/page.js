@@ -32,6 +32,10 @@ globalThis.__wb ||= (() => {
     },
     scroll(d) { const big = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],[role=feed],div')].find((e) => e && e.clientHeight > innerHeight * 0.5 && e.scrollHeight > e.clientHeight + 50 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))) || document.scrollingElement;
       big.scrollBy(0, d * innerHeight * 0.85); return { at: Math.round(big.scrollTop), of: big.scrollHeight - big.clientHeight }; },
+    unsaved() {
+      const box = (e) => !e.readOnly && !e.disabled && e.value && e.value !== e.defaultValue && !/^(hidden|submit|button|reset|checkbox|radio|search|image)$/.test(e.type);
+      return [...document.querySelectorAll('input,textarea')].some(box) || [...document.querySelectorAll('[contenteditable=""],[contenteditable=true]')].some((e) => e.innerText.trim());
+    },
     describe(ref) { return { ...info(get(ref)), url: location.href }; },
     click(ref, want) {
       const e = get(ref);

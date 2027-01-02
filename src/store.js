@@ -7,7 +7,7 @@ class Store {
     this.dir = dir; fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
     this.dirty = new Map();
     this.state = this.load('state.json', null) || this.defaults();
-    this.state.settings = { search: 'google', theme: 'system', downloadDir: '', askDownload: false, savePasswords: true, agentShow: true, ...this.state.settings };
+    this.state.settings = { search: 'google', theme: 'system', downloadDir: '', askDownload: false, savePasswords: true, agentShow: true, motion: true, sleepAfter: 30, ...this.state.settings };
     this.state.extensions ||= [];
     // Earlier versions used colourful emoji; these are their outline versions.
     const E = { '🏠': 'house', '💼': 'briefcase', '👤': 'user', '👨‍👩‍👧': 'users', '❤️': 'heart', '⭐': 'star', '🔥': 'flame', '🚀': 'rocket', '💡': 'lightbulb', '🎯': 'target', '📌': 'pin', '📅': 'calendar', '📁': 'folder', '📊': 'chart-column', '📈': 'trending-up', '💰': 'coins', '🧾': 'receipt', '🛒': 'shopping-cart', '🛍️': 'shopping-bag', '📦': 'package', '🏢': 'building-2', '🏛️': 'landmark', '🏥': 'hospital', '🎓': 'graduation-cap', '📚': 'book-open', '✏️': 'pencil', '🎨': 'palette', '🖌️': 'paintbrush', '📷': 'camera', '🎬': 'clapperboard', '🎙️': 'mic', '🎧': 'headphones', '🎮': 'gamepad-2', '🌐': 'globe', '💬': 'message-circle', '📣': 'megaphone', '📧': 'mail', '📱': 'smartphone', '💻': 'laptop', '🤖': 'bot', '⚙️': 'settings', '🛠️': 'wrench', '🔒': 'lock', '🧪': 'flask-conical', '🧵': 'scissors', '👗': 'shirt', '🍼': 'baby', '🌱': 'sprout', '✈️': 'plane', '⚽': 'trophy', '☕': 'coffee' };
@@ -32,13 +32,26 @@ class Store {
   }
   queue(f, get) {
     this.dirty.set(f, get);
-    if (!this.timer) this.timer = setTimeout(() => this.flush(), 400);
+    if (!this.timer) this.timer = setTimeout(() => this.write(), 1000);
   }
-  flush() {
-    clearTimeout(this.timer); this.timer = null;
-    for (const [f, get] of this.dirty) {
+  // Normal saving happens in the background, so it never freezes the window.
+  async write() {
+    clearTimeout(this.timer); this.timer = null; if (this.closed) return;
+    if (this.writing) { this.timer = setTimeout(() => this.write(), 200); return; }
+    this.writing = new Map(this.dirty); this.dirty.clear();
+    for (const [f, get] of this.writing) {
       const p = path.join(this.dir, f);
-      try { fs.writeFileSync(p + '.tmp', JSON.stringify(get())); fs.renameSync(p + '.tmp', p); }
+      try { await fs.promises.writeFile(p + '.tmp', JSON.stringify(get())); if (this.closed) return; if (this.writing.has(f)) fs.renameSync(p + '.tmp', p); else fs.rmSync(p + '.tmp', { force: true }); }
+      catch (e) { console.error('Could not save', f, e.message); }
+    }
+    this.writing = null;
+  }
+  // When closing, everything still waiting is saved at once.
+  flush(closing = false) {
+    clearTimeout(this.timer); this.timer = null; if (closing) this.closed = true;
+    for (const [f, get] of new Map([...(this.writing || []), ...this.dirty])) {
+      const p = path.join(this.dir, f);
+      try { fs.writeFileSync(p + '.new', JSON.stringify(get())); fs.renameSync(p + '.new', p); }
       catch (e) { console.error('Could not save', f, e.message); }
     }
     this.dirty.clear();
@@ -58,7 +71,7 @@ class Store {
   }
   clearHistory(ws) { this.hist[ws] = []; this.queue(`history/${ws}.json`, () => []); }
   dropHistory(ws) {
-    delete this.hist[ws]; this.dirty.delete(`history/${ws}.json`);
+    delete this.hist[ws]; this.dirty.delete(`history/${ws}.json`); this.writing?.delete(`history/${ws}.json`);
     fs.rmSync(path.join(this.dir, 'history', ws + '.json'), { force: true });
   }
   log(entry) {
